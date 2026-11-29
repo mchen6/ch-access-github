@@ -149,11 +149,16 @@ test('failedJobs at an attempt: asks filter "all", keeps that attempt\'s jobs on
   // (the twin: that attempt failed the job)
   const twin = await failedJobs({repo: 'a/b', runId: '1', attempt: 1}, fakeCtx({actions_list: pageOf([job(1, 'Build documentation', 'failure', {run_attempt: 1}), job(2, 'Build documentation', 'success', {run_attempt: 2})])}));
   assert.deepStrictEqual([twin.output.jobs.map((j) => [j.jobId, j.name]), twin.output.passed, twin.output.attempt], [[['1', 'Build documentation']], {count: 0, names: []}, 1]);
-  // (none ran at that attempt: the attempt said is the one they show, never the one asked; a job with no whole run_attempt is no attempt's)
-  const none = await failedJobs({repo: 'a/b', runId: '1', attempt: 3}, fakeCtx({actions_list: pageOf([job(1, 'x', 'failure', {run_attempt: 1}), job(2, 'y', 'success', {run_attempt: '3'})])}));
-  assert.deepStrictEqual([none.output.jobs.map((j) => j.name), none.output.passed, none.output.attempt], [['x'], {count: 0, names: []}, 1]);
-  const empty = await failedJobs({repo: 'a/b', runId: '1', attempt: 3}, fakeCtx({actions_list: pageOf([job(2, 'y', 'success', {run_attempt: '3'})])}));
+  // (none ran at that attempt: the attempt said is the one they show, never the one asked)
+  const none = await failedJobs({repo: 'a/b', runId: '1', attempt: 3}, fakeCtx({actions_list: pageOf([job(1, 'x', 'failure', {run_attempt: 1}), job(2, 'y', 'success', {run_attempt: 2})])}));
+  assert.deepStrictEqual([none.output.jobs.map((j) => j.name), none.output.passed, none.output.attempt], [['x'], {count: 1, names: ['y']}, 2]);
+  const empty = await failedJobs({repo: 'a/b', runId: '1', attempt: 3}, fakeCtx({actions_list: pageOf([])}));
   assert.deepStrictEqual(empty.output, {jobs: [], passed: {count: 0, names: []}});
+  // (a job with no whole run_attempt in an "all" listing: the listing is invalid, never read as some attempt's)
+  for (const bad of ['3', null, undefined, 0, 1.5]) {
+    const listing = pageOf([job(1, 'x', 'failure', {run_attempt: 1}), job(2, 'y', 'success', {run_attempt: bad})]);
+    await assert.rejects(failedJobs({repo: 'a/b', runId: '1', attempt: 1}, fakeCtx({actions_list: listing})), (e) => e.code === 'REMOTE_ANSWER_INVALID', String(bad));
+  }
   // (without attempt: no filter sent, GitHub's latest)
   const latest = fakeCtx({actions_list: pageOf([job(1, 'x', 'success')])});
   await failedJobs({repo: 'a/b', runId: '1'}, latest);
