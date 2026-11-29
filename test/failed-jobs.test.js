@@ -149,9 +149,11 @@ test('failedJobs at an attempt: asks filter "all", keeps that attempt\'s jobs on
   // (the twin: that attempt failed the job)
   const twin = await failedJobs({repo: 'a/b', runId: '1', attempt: 1}, fakeCtx({actions_list: pageOf([job(1, 'Build documentation', 'failure', {run_attempt: 1}), job(2, 'Build documentation', 'success', {run_attempt: 2})])}));
   assert.deepStrictEqual([twin.output.jobs.map((j) => [j.jobId, j.name]), twin.output.passed, twin.output.attempt], [[['1', 'Build documentation']], {count: 0, names: []}, 1]);
-  // (none at that attempt: no attempt said, so it is no record of one; a job with no whole run_attempt is no attempt's)
+  // (none ran at that attempt: the attempt said is the one they show, never the one asked; a job with no whole run_attempt is no attempt's)
   const none = await failedJobs({repo: 'a/b', runId: '1', attempt: 3}, fakeCtx({actions_list: pageOf([job(1, 'x', 'failure', {run_attempt: 1}), job(2, 'y', 'success', {run_attempt: '3'})])}));
-  assert.deepStrictEqual(none.output, {jobs: [], passed: {count: 0, names: []}});
+  assert.deepStrictEqual([none.output.jobs.map((j) => j.name), none.output.passed, none.output.attempt], [['x'], {count: 0, names: []}, 1]);
+  const empty = await failedJobs({repo: 'a/b', runId: '1', attempt: 3}, fakeCtx({actions_list: pageOf([job(2, 'y', 'success', {run_attempt: '3'})])}));
+  assert.deepStrictEqual(empty.output, {jobs: [], passed: {count: 0, names: []}});
   // (without attempt: no filter sent, GitHub's latest)
   const latest = fakeCtx({actions_list: pageOf([job(1, 'x', 'success')])});
   await failedJobs({repo: 'a/b', runId: '1'}, latest);
@@ -178,4 +180,19 @@ test('failedJobs refuses an attempt that is no whole number from 1', async () =>
   const validate = new Ajv2020({allowUnionTypes: true}).compile(require('../schema.json').githubService.failedJobs.input);
   assert.ok(validate({repo: 'a/b', runId: '1', attempt: 2}), JSON.stringify(validate.errors));
   assert.ok(!validate({repo: 'a/b', runId: '1', attempt: 0}));
+});
+
+// From /code-review medium on the attempt read: an attempt's jobs are the ones GitHub would have listed as its latest --
+// for each job name, the job at the highest attempt up to it -- so a job not re-run at that attempt still counts there.
+test('failedJobs at an attempt: a job not re-run there is still that attempt\'s, at the attempt it last ran', async () => {
+  // attempt 1 failed A and B; attempt 2 re-ran B alone (passed); attempt 3 re-ran the failed ones (all passed)
+  const listing = pageOf([job(1, 'A', 'failure', {run_attempt: 1}), job(2, 'B', 'failure', {run_attempt: 1}), job(3, 'B', 'success', {run_attempt: 2}),
+    job(4, 'A', 'success', {run_attempt: 3}), job(5, 'B', 'success', {run_attempt: 3})]);
+  const at2 = await failedJobs({repo: 'a/b', runId: '1', attempt: 2}, fakeCtx({actions_list: listing}));
+  assert.deepStrictEqual([at2.output.jobs.map((j) => [j.jobId, j.name]), at2.output.passed, at2.output.attempt], [[['1', 'A']], {count: 1, names: ['B']}, 2]);
+  const at1 = await failedJobs({repo: 'a/b', runId: '1', attempt: 1}, fakeCtx({actions_list: listing}));
+  assert.deepStrictEqual([at1.output.jobs.map((j) => j.name), at1.output.attempt], [['A', 'B'], 1]);
+  // (an attempt no job ran at says no attempt, whatever ran before it)
+  const at4 = await failedJobs({repo: 'a/b', runId: '1', attempt: 4}, fakeCtx({actions_list: listing}));
+  assert.strictEqual(at4.output.attempt, 3, 'the highest attempt it shows, never the one asked');
 });
