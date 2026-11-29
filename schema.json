@@ -107,6 +107,12 @@
             "title": "run id",
             "type": "string",
             "pattern": "^[1-9]\\d{0,15}$"
+          },
+          "attempt": {
+            "title": "the run attempt whose jobs to list (else the latest)",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
           }
         },
         "required": [

@@ -136,3 +136,46 @@ test('failedJobs\' output with passed matches its schema', async () => {
   assert.ok(!validate({...output, passed: {count: 1, names: ['ok'], extra: 1}}), 'nothing else in passed');
 });
 
+
+// One attempt's jobs (attempt, optional): GitHub's listing filtered "all" holds every attempt's jobs, each with its
+// run_attempt, and the answer keeps that attempt's alone -- its failed jobs, what passed, and the attempt. The scored batch's
+// mkdocs-material shape: run 39057409638 re-run to attempt 2 (passed); at attempt 1 "Build documentation" passed too.
+test('failedJobs at an attempt: asks filter "all", keeps that attempt\'s jobs only; mkdocs-material\'s attempt 1 shows the job passed', async () => {
+  const ctx = fakeCtx({actions_list: pageOf([job(1, 'Build documentation', 'success', {run_attempt: 1}), job(2, 'Build documentation', 'success', {run_attempt: 2})])});
+  const {output} = await failedJobs({repo: 'squidfunk/mkdocs-material', runId: '39057409638', attempt: 1}, ctx);
+  assert.deepStrictEqual(output, {jobs: [], passed: {count: 1, names: ['Build documentation']}, attempt: 1});
+  assert.deepStrictEqual(ctx.calls[0].args, {method: 'list_workflow_jobs', owner: 'squidfunk', repo: 'mkdocs-material', resource_id: '39057409638',
+    workflow_jobs_filter: {filter: 'all'}, perPage: 100, page: 1});
+  // (the twin: that attempt failed the job)
+  const twin = await failedJobs({repo: 'a/b', runId: '1', attempt: 1}, fakeCtx({actions_list: pageOf([job(1, 'Build documentation', 'failure', {run_attempt: 1}), job(2, 'Build documentation', 'success', {run_attempt: 2})])}));
+  assert.deepStrictEqual([twin.output.jobs.map((j) => [j.jobId, j.name]), twin.output.passed, twin.output.attempt], [[['1', 'Build documentation']], {count: 0, names: []}, 1]);
+  // (none at that attempt: no attempt said, so it is no record of one; a job with no whole run_attempt is no attempt's)
+  const none = await failedJobs({repo: 'a/b', runId: '1', attempt: 3}, fakeCtx({actions_list: pageOf([job(1, 'x', 'failure', {run_attempt: 1}), job(2, 'y', 'success', {run_attempt: '3'})])}));
+  assert.deepStrictEqual(none.output, {jobs: [], passed: {count: 0, names: []}});
+  // (without attempt: no filter sent, GitHub's latest)
+  const latest = fakeCtx({actions_list: pageOf([job(1, 'x', 'success')])});
+  await failedJobs({repo: 'a/b', runId: '1'}, latest);
+  assert.ok(!('workflow_jobs_filter' in latest.calls[0].args));
+});
+
+test('an "all" listing of two pages: each page asked with the filter, the attempt kept across both, every page one call', async () => {
+  const first = Array.from({length: 100}, (_, i) => job(i + 1, `leg ${i}`, 'success', {run_attempt: 1}));
+  const second = [job(201, 'leg 0', 'failure', {run_attempt: 2}), job(202, 'late', 'failure', {run_attempt: 1})];
+  const page = (jobs) => ({result: {content: [{type: 'text', text: JSON.stringify({jobs: {total_count: 102, jobs}})}]}});
+  const ctx = fakeCtx({actions_list: (args) => (args.page === 1 ? page(first) : page(second))});
+  const {output} = await failedJobs({repo: 'a/b', runId: '1', attempt: 1}, ctx);
+  assert.deepStrictEqual(ctx.calls.map((c) => [c.args.page, c.args.workflow_jobs_filter.filter]), [[1, 'all'], [2, 'all']]);
+  assert.deepStrictEqual([output.jobs.map((j) => j.name), output.passed.count, output.attempt], [['late'], 100, 1]);
+});
+
+test('failedJobs refuses an attempt that is no whole number from 1', async () => {
+  const ctx = fakeCtx({});
+  for (const attempt of [0, -1, 1.5, '1', null, 2 ** 53]) {
+    await assert.rejects(failedJobs({repo: 'a/b', runId: '1', attempt}, ctx), (e) => e.code === 'INPUT_REJECTED', String(attempt));
+  }
+  assert.strictEqual(ctx.calls.length, 0);
+  const Ajv2020 = require('ajv/dist/2020');
+  const validate = new Ajv2020({allowUnionTypes: true}).compile(require('../schema.json').githubService.failedJobs.input);
+  assert.ok(validate({repo: 'a/b', runId: '1', attempt: 2}), JSON.stringify(validate.errors));
+  assert.ok(!validate({repo: 'a/b', runId: '1', attempt: 0}));
+});
