@@ -83,7 +83,8 @@ test('failedJobs says the latest attempt its jobs show, from every job listed; n
   const re = await failedJobs({repo: 'mchen6/countinghouse', runId: '42775507169'}, fakeCtx({actions_list: page(running)}));
   assert.deepStrictEqual([re.output.jobs, re.output.attempt], [[], 2]);
   const none = await failedJobs({repo: 'mchen6/countinghouse', runId: '42775507169'}, fakeCtx({actions_list: page([])}));
-  assert.deepStrictEqual(Object.keys(none.output), ['jobs']);
+  // (a listing read says what passed, none included)
+  assert.deepStrictEqual([Object.keys(none.output), none.output.passed], [['jobs', 'passed'], {count: 0, names: []}]);
   // (a re-run of failed jobs: the jobs not re-run keep the attempt before; the latest is the one shown)
   const mixed = await failedJobs({repo: 'mchen6/countinghouse', runId: '42775507169'}, fakeCtx({actions_list: page([all[0], {...all[1], run_attempt: 2}])}));
   assert.strictEqual(mixed.output.attempt, 2);
@@ -101,3 +102,37 @@ test('failedJobs\' output, with and without an attempt, matches its schema', asy
   assert.ok(validate(output), JSON.stringify(validate.errors));
   assert.ok(validate({jobs: []}));
 });
+
+// The jobs that passed, by name: what an answer needs to say which legs passed, from the same listing (no other call).
+// The scored batch's two runs, with their jobs as its criteria name them: walter201230/Python 33770867053 (three of four
+// legs failed, run (3.12) passed) and exo-explore/exo 46102567344 (the arm leg failed, macos-26 and ubuntu-latest passed).
+const pageOf = (jobs) => ({result: {content: [{type: 'text', text: JSON.stringify({jobs: {total_count: jobs.length, jobs}})}]}});
+const job = (id, name, conclusion, extra = {}) => ({id, name, conclusion, status: 'completed', run_attempt: 1, steps: [{name: 'Run', conclusion}], ...extra});
+test('failedJobs says the jobs that passed, by name, as the listing gives them: the batch\'s walter201230 and exo shapes', async () => {
+  const walter = await failedJobs({repo: 'walter201230/Python', runId: '33770867053'}, fakeCtx({actions_list: pageOf([
+    job(1, 'run (3.10)', 'failure'), job(2, 'run (3.11)', 'failure'), job(3, 'run (3.12)', 'success'), job(4, 'run (3.13)', 'failure')])}));
+  assert.deepStrictEqual(walter.output.jobs.map((j) => j.name), ['run (3.10)', 'run (3.11)', 'run (3.13)']);
+  assert.deepStrictEqual(walter.output.passed, {count: 1, names: ['run (3.12)']});
+  const exo = await failedJobs({repo: 'exo-explore/exo', runId: '46102567344'}, fakeCtx({actions_list: pageOf([
+    job(5, 'Cluster scenarios (ubuntu-24.04-arm)', 'failure'), job(6, 'Cluster scenarios (macos-26)', 'success'), job(7, 'Cluster scenarios (ubuntu-latest)', 'success')])}));
+  assert.deepStrictEqual(exo.output.passed, {count: 2, names: ['Cluster scenarios (macos-26)', 'Cluster scenarios (ubuntu-latest)']});
+});
+
+test('passed: only success counts; the first 50 named, all counted; a name whole, as a failed job\'s is (redaction comes before any cut, in the pack); the same name once; one that is no job or no name says nothing', async () => {
+  const many = Array.from({length: 60}, (x, i) => job(100 + i, `leg ${i}`, 'success'));
+  const others = [job(1, 'skipped one', 'skipped'), job(2, 'cancelled one', 'cancelled'), job(3, 'neutral one', 'neutral'), job(4, 'failed one', 'failure')];
+  const {output} = await failedJobs({repo: 'a/b', runId: '1'}, fakeCtx({actions_list: pageOf([...others, ...many])}));
+  assert.deepStrictEqual([output.passed.count, output.passed.names.length, output.passed.names[0], output.passed.names[49]], [60, 50, 'leg 0', 'leg 49']);
+  const long = await failedJobs({repo: 'a/b', runId: '1'}, fakeCtx({actions_list: pageOf([job(1, 'x'.repeat(300), 'success'), job(2, 'twice', 'success'), job(3, 'twice', 'success'),
+    null, job(4, '', 'success'), job(5, 7, 'success')])}));
+  assert.deepStrictEqual(long.output.passed, {count: 2, names: ['x'.repeat(300), 'twice']});
+});
+
+test('failedJobs\' output with passed matches its schema', async () => {
+  const Ajv2020 = require('ajv/dist/2020');
+  const validate = new Ajv2020({allowUnionTypes: true}).compile(require('../schema.json').githubService.failedJobs.output);
+  const {output} = await failedJobs({repo: 'a/b', runId: '1'}, fakeCtx({actions_list: pageOf([job(1, 'ok', 'success'), job(2, 'bad', 'failure')])}));
+  assert.ok(validate(output), JSON.stringify(validate.errors));
+  assert.ok(!validate({...output, passed: {count: 1, names: ['ok'], extra: 1}}), 'nothing else in passed');
+});
+

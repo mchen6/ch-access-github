@@ -172,6 +172,29 @@
             "title": "the latest attempt the jobs listed show: the highest run_attempt among them (after a re-run of failed jobs, jobs not re-run keep the attempt before). Absent when no job gives one",
             "type": "integer",
             "minimum": 1
+          },
+          "passed": {
+            "title": "the jobs that passed, by name (the first 50, each whole), and how many passed in all; a job skipped or cancelled is in neither list",
+            "type": "object",
+            "properties": {
+              "count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "names": {
+                "type": "array",
+                "maxItems": 50,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "required": [
+              "count",
+              "names"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
