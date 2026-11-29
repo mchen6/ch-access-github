@@ -167,6 +167,11 @@
               ],
               "additionalProperties": false
             }
+          },
+          "attempt": {
+            "title": "the latest attempt the jobs listed show: the highest run_attempt among them (after a re-run of failed jobs, jobs not re-run keep the attempt before). Absent when no job gives one",
+            "type": "integer",
+            "minimum": 1
           }
         },
         "required": [

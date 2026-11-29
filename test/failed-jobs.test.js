@@ -68,3 +68,36 @@ test('a refused job listing names its cause', async () => {
   const ctx = fakeCtx({actions_list: {result: {content: [{type: 'text', text: 'failed to list workflow jobs: GET https://github.invalid/repos/o/r/actions/runs/5/jobs: 403 Forbidden []'}], isError: true}}});
   await assert.rejects(failedJobs({repo: 'o/r', runId: '5'}, ctx), (err) => err.code === 'REMOTE_FAILED' && /could not list the jobs of run 5: access denied \(403\)/.test(err.message));
 });
+
+// The attempt the jobs listed belong to: run_attempt, the same on every job
+// listed (failed or not), or left out (no job, or jobs of more than one). A
+// caller compares it with the attempt listRuns gave: a re-run that began
+// between the two is a list of another attempt.
+test('failedJobs says the latest attempt its jobs show, from every job listed; none with no job', async () => {
+  const {output} = await failedJobs({repo: 'mchen6/countinghouse', runId: '42775507169'}, fakeCtx({actions_list: fixture('list_workflow_jobs')}));
+  assert.strictEqual(output.attempt, 1);
+  const page = (jobs) => ({result: {content: [{type: 'text', text: JSON.stringify({jobs: {total_count: jobs.length, jobs}})}]}});
+  const all = body('list_workflow_jobs').jobs.jobs;
+  // (a re-run in progress: no job failed yet, every one at attempt 2)
+  const running = all.map((j) => ({...j, conclusion: null, status: 'in_progress', run_attempt: 2}));
+  const re = await failedJobs({repo: 'mchen6/countinghouse', runId: '42775507169'}, fakeCtx({actions_list: page(running)}));
+  assert.deepStrictEqual([re.output.jobs, re.output.attempt], [[], 2]);
+  const none = await failedJobs({repo: 'mchen6/countinghouse', runId: '42775507169'}, fakeCtx({actions_list: page([])}));
+  assert.deepStrictEqual(Object.keys(none.output), ['jobs']);
+  // (a re-run of failed jobs: the jobs not re-run keep the attempt before; the latest is the one shown)
+  const mixed = await failedJobs({repo: 'mchen6/countinghouse', runId: '42775507169'}, fakeCtx({actions_list: page([all[0], {...all[1], run_attempt: 2}])}));
+  assert.strictEqual(mixed.output.attempt, 2);
+  // (an entry that is no job says nothing; the others still do)
+  const holed = await failedJobs({repo: 'mchen6/countinghouse', runId: '42775507169'}, fakeCtx({actions_list: page([all[0], null, all[1]])}));
+  assert.strictEqual(holed.output.attempt, 1);
+  const odd = await failedJobs({repo: 'mchen6/countinghouse', runId: '42775507169'}, fakeCtx({actions_list: page(all.map((j) => ({...j, run_attempt: '1'})))}));
+  assert.strictEqual(odd.output.attempt, undefined, 'a run_attempt that is no whole number says nothing');
+});
+
+test('failedJobs\' output, with and without an attempt, matches its schema', async () => {
+  const Ajv2020 = require('ajv/dist/2020');
+  const validate = new Ajv2020({allowUnionTypes: true}).compile(require('../schema.json').githubService.failedJobs.output);
+  const {output} = await failedJobs({repo: 'mchen6/countinghouse', runId: '42775507169'}, fakeCtx({actions_list: fixture('list_workflow_jobs')}));
+  assert.ok(validate(output), JSON.stringify(validate.errors));
+  assert.ok(validate({jobs: []}));
+});
