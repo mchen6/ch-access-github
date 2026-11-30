@@ -221,10 +221,114 @@ test('failedJobs\' output with passed matches its schema', async () => {
 });
 
 
+// One attempt's jobs (attempt, optional): GitHub's listing filtered "all" holds every attempt's jobs, each with its
+// run_attempt, and the answer keeps that attempt's alone -- its failed jobs, what passed, and the attempt. The scored batch's
+// mkdocs-material shape: run 39057409638 re-run to attempt 2 (passed); at attempt 1 "Build documentation" passed too.
+test('failedJobs at an attempt: asks filter "all", keeps that attempt\'s jobs only; mkdocs-material\'s attempt 1 shows the job passed', async () => {
+  const ctx = fakeCtx({actions_list: pageOf([job(1, 'Build documentation', 'success', {run_attempt: 1}), job(2, 'Build documentation', 'success', {run_attempt: 2})])});
+  const {output} = await failedJobs({repo: 'squidfunk/mkdocs-material', runId: '39057409638', attempt: 1}, ctx);
+  assert.deepStrictEqual(output, {jobs: [], passed: {count: 1, names: ['Build documentation']}, attempt: 1});
+  assert.deepStrictEqual(ctx.calls[0].args, {method: 'list_workflow_jobs', owner: 'squidfunk', repo: 'mkdocs-material', resource_id: '39057409638',
+    workflow_jobs_filter: {filter: 'all'}, perPage: 100, page: 1});
+  // (the twin: that attempt failed the job)
+  const twin = await failedJobs({repo: 'a/b', runId: '1', attempt: 1}, fakeCtx({actions_list: pageOf([job(1, 'Build documentation', 'failure', {run_attempt: 1}), job(2, 'Build documentation', 'success', {run_attempt: 2})])}));
+  assert.deepStrictEqual([twin.output.jobs.map((j) => [j.jobId, j.name]), twin.output.passed, twin.output.attempt], [[['1', 'Build documentation']], {count: 0, names: []}, 1]);
+  // (none ran at that attempt, or none at all: refused, never answered with what ran before it)
+  // (an every-attempt listing: y failed at 1, re-run and passed at 2)
+  await assert.rejects(failedJobs({repo: 'a/b', runId: '1', attempt: 3}, fakeCtx({actions_list: pageOf([job(1, 'x', 'failure', {run_attempt: 1}), job(3, 'y', 'failure', {run_attempt: 1}), job(2, 'y', 'success', {run_attempt: 2})])})),
+    (e) => e.code === 'ATTEMPT_NOT_FOUND');
+  await assert.rejects(failedJobs({repo: 'a/b', runId: '1', attempt: 3}, fakeCtx({actions_list: pageOf([])})), (e) => e.code === 'ATTEMPT_NOT_FOUND');
+  // (a job with no whole run_attempt in an "all" listing: the listing is invalid, never read as some attempt's)
+  for (const bad of ['3', null, undefined, 0, 1.5]) {
+    const listing = pageOf([job(1, 'x', 'failure', {run_attempt: 1}), job(2, 'y', 'success', {run_attempt: bad})]);
+    await assert.rejects(failedJobs({repo: 'a/b', runId: '1', attempt: 1}, fakeCtx({actions_list: listing})), (e) => e.code === 'REMOTE_ANSWER_INVALID', String(bad));
+  }
+  // (without attempt: no filter sent, GitHub's latest)
+  const latest = fakeCtx({actions_list: pageOf([job(1, 'x', 'success')])});
+  await failedJobs({repo: 'a/b', runId: '1'}, latest);
+  assert.ok(!('workflow_jobs_filter' in latest.calls[0].args));
+});
+
+test('an "all" listing of two pages: each page asked with the filter, the attempt kept across both, every page one call', async () => {
+  const first = Array.from({length: 100}, (_, i) => job(i + 1, `leg ${i}`, 'success', {run_attempt: 1}));
+  const second = [job(201, 'leg 0', 'failure', {run_attempt: 2}), job(202, 'late', 'failure', {run_attempt: 1})];
+  const page = (jobs) => ({result: {content: [{type: 'text', text: JSON.stringify({jobs: {total_count: 102, jobs}})}]}});
+  const ctx = fakeCtx({actions_list: (args) => (args.page === 1 ? page(first) : page(second))});
+  const {output} = await failedJobs({repo: 'a/b', runId: '1', attempt: 1}, ctx);
+  assert.deepStrictEqual(ctx.calls.map((c) => [c.args.page, c.args.workflow_jobs_filter.filter]), [[1, 'all'], [2, 'all']]);
+  assert.deepStrictEqual([output.jobs.map((j) => j.name), output.passed.count, output.attempt], [['late'], 100, 1]);
+});
+
+test('failedJobs refuses an attempt that is no whole number from 1', async () => {
+  const ctx = fakeCtx({});
+  for (const attempt of [0, -1, 1.5, '1', null, 2 ** 53]) {
+    await assert.rejects(failedJobs({repo: 'a/b', runId: '1', attempt}, ctx), (e) => e.code === 'INPUT_REJECTED', String(attempt));
+  }
+  assert.strictEqual(ctx.calls.length, 0);
+  const Ajv2020 = require('ajv/dist/2020');
+  const validate = new Ajv2020({allowUnionTypes: true}).compile(require('../schema.json').githubService.failedJobs.input);
+  assert.ok(validate({repo: 'a/b', runId: '1', attempt: 2}), JSON.stringify(validate.errors));
+  assert.ok(!validate({repo: 'a/b', runId: '1', attempt: 0}));
+});
+
+// From /code-review medium on the attempt read: an attempt's jobs are the ones GitHub would have listed as its latest --
+// for each job name, the job at the highest attempt up to it -- so a job not re-run at that attempt still counts there.
+test('failedJobs at an attempt: a job not re-run there is still that attempt\'s, at the attempt it last ran', async () => {
+  // attempt 1 failed A and B; attempt 2 re-ran B alone (passed); attempt 3 re-ran the failed ones (all passed)
+  const listing = pageOf([job(1, 'A', 'failure', {run_attempt: 1}), job(2, 'B', 'failure', {run_attempt: 1}), job(3, 'B', 'success', {run_attempt: 2}),
+    job(4, 'A', 'success', {run_attempt: 3}), job(5, 'B', 'success', {run_attempt: 3})]);
+  const at2 = await failedJobs({repo: 'a/b', runId: '1', attempt: 2}, fakeCtx({actions_list: listing}));
+  assert.deepStrictEqual([at2.output.jobs.map((j) => [j.jobId, j.name]), at2.output.passed, at2.output.attempt], [[['1', 'A']], {count: 1, names: ['B']}, 2]);
+  const at1 = await failedJobs({repo: 'a/b', runId: '1', attempt: 1}, fakeCtx({actions_list: listing}));
+  assert.deepStrictEqual([at1.output.jobs.map((j) => j.name), at1.output.attempt], [['A', 'B'], 1]);
+  // (an attempt no job ran at is refused: never answered with another attempt's jobs)
+  await assert.rejects(failedJobs({repo: 'a/b', runId: '1', attempt: 4}, fakeCtx({actions_list: listing})),
+    (e) => e.code === 'ATTEMPT_NOT_FOUND' && /run 1 shows no job at attempt 4/.test(e.message));
+});
+
+// From /code-review medium on the attempt read: a job is matched across attempts by its name, so where a name is more
+// than one job, an attempt holds them all only when it re-ran as many of them as the attempt before ran; re-run in part,
+// which of them it re-ran can't be told, and the attempt is refused (ATTEMPT_NOT_SAID), never answered with one dropped.
+// Re-run all, every one of them is that attempt's.
+test('at an attempt, same-named jobs re-run in part are refused; re-run all, all are kept', async () => {
+  const part = pageOf([job(1, 'build', 'success', {run_attempt: 1}), job(2, 'build', 'failure', {run_attempt: 1}), job(3, 'build', 'success', {run_attempt: 2})]);
+  await assert.rejects(failedJobs({repo: 'a/b', runId: '1', attempt: 2}, fakeCtx({actions_list: part})),
+    (e) => e.code === 'ATTEMPT_NOT_SAID' && /run 1's attempt 2 can't be told from its jobs: 2 jobs share one name, and attempt 2 ran 1 of them/.test(e.message));
+  // (attempt 1 is said: nothing after it is read)
+  const at1 = await failedJobs({repo: 'a/b', runId: '1', attempt: 1}, fakeCtx({actions_list: part}));
+  assert.deepStrictEqual([at1.output.jobs.map((j) => j.jobId), at1.output.passed.count], [['2'], 1]);
+  const all = pageOf([job(1, 'build', 'success', {run_attempt: 1}), job(2, 'build', 'failure', {run_attempt: 1}),
+    job(3, 'build', 'success', {run_attempt: 2}), job(4, 'build', 'failure', {run_attempt: 2})]);
+  const at2 = await failedJobs({repo: 'a/b', runId: '1', attempt: 2}, fakeCtx({actions_list: all}));
+  assert.deepStrictEqual([at2.output.jobs.map((j) => j.jobId), at2.output.passed.count, at2.output.attempt], [['4'], 1, 2]);
+});
+
+// (a job with no name can't be matched across attempts at all: nameless jobs at more than one attempt up to the one
+// asked are refused; at one attempt only, each is counted)
+test('at an attempt, nameless jobs at more than one attempt are refused; at one, each is counted', async () => {
+  const two = pageOf([job(1, undefined, 'success', {run_attempt: 1}), job(2, 'A', 'failure', {run_attempt: 1}), job(3, 'A', 'success', {run_attempt: 2}),
+    job(4, undefined, 'success', {run_attempt: 2})]);
+  await assert.rejects(failedJobs({repo: 'a/b', runId: '1', attempt: 2}, fakeCtx({actions_list: two})),
+    (e) => e.code === 'ATTEMPT_NOT_SAID' && /jobs with no name ran at more than one attempt/.test(e.message));
+  const one = pageOf([job(1, undefined, 'success', {run_attempt: 1}), job(5, undefined, 'success', {run_attempt: 1}), job(2, 'A', 'failure', {run_attempt: 1}),
+    job(3, 'A', 'success', {run_attempt: 2})]);
+  const at2 = await failedJobs({repo: 'a/b', runId: '1', attempt: 2}, fakeCtx({actions_list: one}));
+  assert.deepStrictEqual([at2.output.jobs, at2.output.passed.count], [[], 3]);
+});
+
 // With #18's rule: a list that can't be said whole is refused, so no partial passed is ever said.
 test('a list that cannot be said whole says no passed: it is refused', async () => {
   await assert.rejects(failedJobs({repo: 'a/b', runId: '1'}, fakeCtx({actions_list: pageOf([job(1, 'a', 'success'), job(1, 'a', 'success')])})),
     (e) => e.code === 'REMOTE_ANSWER_INVALID' && /a job listed twice/.test(e.message));
+});
+
+// The attempt read under #18's rule: an "all" listing that can't be said whole is refused, so the pack never takes it
+// for a record of that attempt.
+test('at an attempt, an "all" listing that cannot be said whole is refused, never read as that attempt\'s', async () => {
+  const doubled = pageOf([job(1, 'A', 'failure', {run_attempt: 1}), job(1, 'A', 'failure', {run_attempt: 1}), job(2, 'A', 'success', {run_attempt: 2})]);
+  await assert.rejects(failedJobs({repo: 'a/b', runId: '1', attempt: 1}, fakeCtx({actions_list: doubled})), (e) => e.code === 'REMOTE_ANSWER_INVALID' && /listed twice/.test(e.message));
+  const short = (args) => ({result: {content: [{type: 'text', text: JSON.stringify({jobs: {total_count: 5, jobs: args.page === 1 ? [job(1, 'A', 'failure', {run_attempt: 1})] : []}})}]}});
+  await assert.rejects(failedJobs({repo: 'a/b', runId: '1', attempt: 1}, fakeCtx({actions_list: short})), (e) => e.code === 'REMOTE_ANSWER_INVALID' && /ended before/.test(e.message));
 });
 
 // From /code-review medium on passed: count is how many jobs passed, not how many names (two of one name -- same-named
@@ -232,4 +336,33 @@ test('a list that cannot be said whole says no passed: it is refused', async () 
 test('passed counts the jobs that passed, a name listed once; a name may be both a passed and a failed job\'s', async () => {
   const {output} = await failedJobs({repo: 'a/b', runId: '1'}, fakeCtx({actions_list: pageOf([job(1, 'test', 'success'), job(2, 'test', 'success'), job(3, 'test', 'failure'), job(4, 'lint', 'success')])}));
   assert.deepStrictEqual([output.passed, output.jobs.map((j) => j.name)], [{count: 3, names: ['test', 'lint']}, ['test']]);
+});
+
+// From the review of the attempt read: a listing that isn't every attempt's -- a server that dropped the filter answers
+// each job's latest only -- would read as an earlier attempt's record. Where any job is above attempt 1, some name must
+// show at two attempts (the listing holds more than the latest), or it is refused, never read as that attempt's.
+test('at an attempt, a listing that shows each job at one attempt only, some above 1, is refused: not every attempt\'s', async () => {
+  // ("re-run failed jobs" of X, as the latest listing gives it: X at 2, Y kept at 1)
+  const latestOnly = pageOf([job(1, 'X', 'failure', {run_attempt: 2}), job(2, 'Y', 'success', {run_attempt: 1})]);
+  await assert.rejects(failedJobs({repo: 'a/b', runId: '1', attempt: 1}, fakeCtx({actions_list: latestOnly})),
+    (e) => e.code === 'REMOTE_ANSWER_INVALID' && /not every attempt's/.test(e.message));
+  // (every attempt's: X at 1 and at 2)
+  const all = pageOf([job(3, 'X', 'failure', {run_attempt: 1}), job(1, 'X', 'failure', {run_attempt: 2}), job(2, 'Y', 'success', {run_attempt: 1})]);
+  const at1 = await failedJobs({repo: 'a/b', runId: '1', attempt: 1}, fakeCtx({actions_list: all}));
+  assert.deepStrictEqual([at1.output.jobs.map((j) => j.jobId), at1.output.attempt], [['3'], 1]);
+});
+
+// (an entry that is no job refuses the listing at an attempt too, as it does without one)
+test('at an attempt, an entry that is no object refuses the listing', async () => {
+  for (const bad of [null, 'x', 3]) {
+    const listing = pageOf([job(1, 'A', 'failure', {run_attempt: 1}), bad]);
+    await assert.rejects(failedJobs({repo: 'a/b', runId: '1', attempt: 1}, fakeCtx({actions_list: listing})), (e) => e.code === 'REMOTE_ANSWER_INVALID', String(bad));
+  }
+});
+
+// (the page limit at an attempt: every attempt's jobs count together, and the message says so)
+test('at an attempt, more jobs than the pages hold says every attempt\'s jobs count together', async () => {
+  const big = (args) => ({result: {content: [{type: 'text', text: JSON.stringify({jobs: {total_count: 1001, jobs: [job(args.page, 'A', 'failure', {run_attempt: 1})]}})}]}});
+  await assert.rejects(failedJobs({repo: 'a/b', runId: '1', attempt: 1}, fakeCtx({actions_list: big})),
+    (e) => e.code === 'JOBS_INCOMPLETE' && /run 1's attempts together have more jobs than 10 pages of 100 hold/.test(e.message));
 });
