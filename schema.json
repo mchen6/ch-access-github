@@ -61,6 +61,15 @@
                 "workflow": {
                   "type": "string"
                 },
+                "event": {
+                  "title": "the event that started the run, as GitHub names it (for example push, pull_request, schedule), at most 64 characters; null when GitHub gave none",
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "pattern": "^[a-z](_?[a-z])*$",
+                  "maxLength": 64
+                },
                 "url": {
                   "type": "string"
                 },
@@ -82,6 +91,7 @@
                 "branch",
                 "createdAt",
                 "workflow",
+                "event",
                 "url"
               ],
               "additionalProperties": false
