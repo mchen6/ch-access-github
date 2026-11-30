@@ -8,7 +8,7 @@ const whole = (v) => Number.isSafeInteger(v) && v >= 1;
 // (GitHub's event names are lowercase words joined by underscores; anything
 // else is no event the pack could trust, so it is null and the pack leaves the
 // run out of its window)
-const eventName = (v) => (typeof v === 'string' && /^[a-z_]{1,64}$/.test(v) ? v : null);
+const eventName = (v) => (typeof v === 'string' && v.length <= 64 && /^[a-z]+(_[a-z]+)*$/.test(v) ? v : null);
 // What a run can't be listed without: an answer missing one is refused whole,
 // never a partial list. (What GitHub may leave out -- a run's branch, name or
 // workflow id -- loses nothing.)

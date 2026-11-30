@@ -79,7 +79,7 @@ test('a run past the limit is not read, whatever it lacks', async() => {
 // An event that isn't a plain event name (missing, empty, not a string, or not
 // lowercase letters and underscores) is null: the pack then leaves the run out
 // of its window, never takes it for one of the repository's own
-for (const value of [null, MISSING, '', 7, 'Push', 'push ', 'pull-request', 'x'.repeat(65)]) {
+for (const value of [null, MISSING, '', 7, 'Push', 'push ', 'pull-request', 'x'.repeat(65), '_', '___', '_push', 'push_', 'pull__request']) {
   test(`event ${named(value)}: null, and the list answers`, async() => {
     assert.strictEqual((await first('event', value)).event, null);
   });
