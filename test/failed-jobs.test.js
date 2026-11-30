@@ -38,21 +38,24 @@ test('a list that can\'t be said whole is refused, the walk ended there: never a
   const id = (j, n) => ({...j, id: n});
   for (const [what, pages, why] of [
     ['an empty page before total_count', [at([id(all[0], 1)], 9), at([], 9)], /a page ended before their total_count/],
-    ['a short page before total_count', [at([id(all[0], 1)], 3), at([], 3)], /a page ended before their total_count/],
+    ['a short page before total_count', [at([id(all[0], 1)], 3)], /a page ended before their total_count/],
     ['total_count changed', [at([id(all[0], 1)], 2), at([id(all[1], 2)], 3)], /their total_count changed/],
     ['a job listed twice', [at([id(all[0], 1)], 2), at([id(all[0], 1)], 2)], /a job listed twice/],
     ['more jobs than total_count', [at([id(all[0], 1), id(all[1], 2)], 1)], /more jobs than their total_count/]]) {
     const ctx = fakeCtx({actions_list: (args) => pages[Math.min(args.page, pages.length) - 1]});
-    await assert.rejects(collectJobs(ctx, where, what === 'more jobs than total_count' ? 2 : 1), (err) => err.code === 'REMOTE_ANSWER_INVALID' && why.test(err.message), what);
-    await assert.rejects(collectFailedJobs(fakeCtx({actions_list: (args) => pages[Math.min(args.page, pages.length) - 1]}), where, what === 'more jobs than total_count' ? 2 : 1), (err) => err.code === 'REMOTE_ANSWER_INVALID', `${what}: the jobs alone too`);
+    // (a short page: one job where a page holds two, total_count 3 -- not empty, short)
+    const perPage = what === 'more jobs than total_count' || what === 'a short page before total_count' ? 2 : 1;
+    await assert.rejects(collectJobs(ctx, where, perPage), (err) => err.code === 'REMOTE_ANSWER_INVALID' && why.test(err.message), what);
+    await assert.rejects(collectFailedJobs(fakeCtx({actions_list: (args) => pages[Math.min(args.page, pages.length) - 1]}), where, perPage), (err) => err.code === 'REMOTE_ANSWER_INVALID', `${what}: the jobs alone too`);
   }
   // (the walk ends where it was refused)
   const ctx = fakeCtx({actions_list: (args) => (args.page === 1 ? at([id(all[0], 1)], 9) : at([], 9))});
   await assert.rejects(collectJobs(ctx, where, 1));
   assert.deepStrictEqual(ctx.calls.map((c) => c.args.page), [1, 2]);
-  // (jobs without an id are not taken for one job listed twice)
-  const {id: a, ...noId0} = all[0];
-  const {id: b, ...noId1} = all[1];
+  // (jobs without an id, passed ones, are not taken for one job listed twice)
+  const ok = [{...all[0], conclusion: 'success'}, {...all[1], conclusion: 'success'}];
+  const {id: a, ...noId0} = ok[0];
+  const {id: b, ...noId1} = ok[1];
   assert.ok(a != null && b != null);
   const whole = await collectJobs(fakeCtx({actions_list: at([noId0, noId1], 2)}), where, 100);
   assert.strictEqual(whole.attempt, 1);
@@ -63,6 +66,17 @@ test('more jobs than the pages hold is known from the first page: JOBS_INCOMPLET
   const ctx = fakeCtx({actions_list: {result: {content: [{type: 'text', text: JSON.stringify({jobs: {total_count: 5000, jobs: all}})}]}}});
   await assert.rejects(collectJobs(ctx, {owner: 'mchen6', repo: 'countinghouse', runId: '42775507169'}, 100), (err) => err.code === 'JOBS_INCOMPLETE');
   assert.strictEqual(ctx.calls.length, 1);
+});
+
+test('a failed job without an id is refused, as one without a name is: its id names its log', async () => {
+  const all = body('list_workflow_jobs').jobs.jobs;
+  const failed = all.find((j) => j.conclusion === 'failure');
+  assert.ok(failed != null);
+  const {id, ...noId} = failed;
+  for (const bad of [noId, {...failed, id: null}, {...failed, id: 'x'}, {...failed, id: 0}]) {
+    const ctx = fakeCtx({actions_list: {result: {content: [{type: 'text', text: JSON.stringify({jobs: {total_count: 1, jobs: [bad]}})}]}}});
+    await assert.rejects(collectJobs(ctx, {owner: 'mchen6', repo: 'countinghouse', runId: '42775507169'}, 100), (err) => err.code === 'REMOTE_ANSWER_INVALID' && /a failed job that has no id/.test(err.message), JSON.stringify(bad.id));
+  }
 });
 
 test('the jobs alone (collectFailedJobs) read no run_attempt', async () => {
@@ -146,6 +160,11 @@ test('the latest attempt across pages: a later page\'s higher attempt is the one
   const ctx = fakeCtx({actions_list: (args) => (args.page === 1 ? at([all[0]], 2) : at([{...all[1], run_attempt: 3}], 2))});
   const got = await collectJobs(ctx, {owner: 'mchen6', repo: 'countinghouse', runId: '42775507169'}, 1);
   assert.strictEqual(got.attempt, 3);
+  // (and through the handler, its pages full at 100)
+  const full = (n, attempt) => Array.from({length: 100}, (_, k) => ({...all[0], id: n * 1000 + k, run_attempt: attempt}));
+  const handlerCtx = fakeCtx({actions_list: (args) => (args.page === 1 ? at(full(1, 1), 101) : at([{...all[1], id: 9999, run_attempt: 3}], 101))});
+  const {output} = await failedJobs({repo: 'mchen6/countinghouse', runId: '42775507169'}, handlerCtx);
+  assert.strictEqual(output.attempt, 3);
 });
 
 test('failedJobs\' output, with and without an attempt, matches its schema', async () => {
