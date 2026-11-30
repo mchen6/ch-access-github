@@ -57,6 +57,19 @@
             "fault": {
               "schema": "/fault/githubService/runCommits/fault"
             }
+          },
+          {
+            "name": "fileCommits",
+            "description": "The commits that changed one file between two dates, newest first, at most five: each commit's full sha and its commit date only (never a message, a name or an email). until is required, so the answer is the commits before a moment, never the newest ones.",
+            "input": {
+              "schema": "/githubService/fileCommits/input"
+            },
+            "output": {
+              "schema": "/githubService/fileCommits/output"
+            },
+            "fault": {
+              "schema": "/fault/githubService/fileCommits/fault"
+            }
           }
         ]
       }
