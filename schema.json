@@ -315,6 +315,81 @@
         ],
         "additionalProperties": false
       }
+    },
+    "fileCommits": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "title": "owner/name",
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+          },
+          "path": {
+            "title": "a path inside the repository: relative, no leading /, no \".\", \"..\" or empty parts; a directory matches the commits under it",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "since": {
+            "title": "UTC time, YYYY-MM-DDTHH:MM:SSZ",
+            "type": "string",
+            "maxLength": 32,
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$"
+          },
+          "until": {
+            "title": "UTC time, YYYY-MM-DDTHH:MM:SSZ: commits before it (an error's first sight)",
+            "type": "string",
+            "maxLength": 32,
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$"
+          }
+        },
+        "required": [
+          "repo",
+          "path",
+          "since",
+          "until"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "commits": {
+            "title": "newest first by commit date, at most five, on the default branch",
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "type": "object",
+              "properties": {
+                "sha": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{40}$"
+                },
+                "date": {
+                  "title": "the commit date, UTC",
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$"
+                }
+              },
+              "required": [
+                "sha",
+                "date"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "more": {
+            "title": "whether the window holds more than the five given",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "commits",
+          "more"
+        ],
+        "additionalProperties": false
+      }
     }
   },
   "fault": {
@@ -365,6 +440,21 @@
         }
       },
       "runCommits": {
+        "fault": {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "title": "specific error reason",
+              "type": "string"
+            },
+            "info": {
+              "title": "detailed error info",
+              "type": "string"
+            }
+          }
+        }
+      },
+      "fileCommits": {
         "fault": {
           "type": "object",
           "properties": {

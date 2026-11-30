@@ -57,6 +57,19 @@
             "fault": {
               "schema": "/fault/githubService/runCommits/fault"
             }
+          },
+          {
+            "name": "fileCommits",
+            "description": "The commits on the default branch that changed a path (a file, or anything under a directory) between two dates, newest first by commit date, at most five, and whether there are more: each commit's full sha and its commit date only (never a message, a name or an email). until is required, so the answer is the commits before a moment, never the newest ones; a commit dated outside the window refuses the answer.",
+            "input": {
+              "schema": "/githubService/fileCommits/input"
+            },
+            "output": {
+              "schema": "/githubService/fileCommits/output"
+            },
+            "fault": {
+              "schema": "/fault/githubService/fileCommits/fault"
+            }
           }
         ]
       }
