@@ -182,10 +182,34 @@
             "title": "the latest attempt the jobs listed show: the highest run_attempt among them (after a re-run of failed jobs, jobs not re-run keep the attempt before). Absent when no job is listed. A list that can't be said whole (a page that ends it, or comes back short, before its total_count; pages that disagree; more jobs than total_count; a job listed twice), or a job without a whole run_attempt, refuses the answer",
             "type": "integer",
             "minimum": 1
+          },
+          "passed": {
+            "title": "the jobs that passed: how many in all (count), and each name once (names, the first 50, each whole); a name may also be a failed job's; a job skipped, cancelled or still running is in neither list",
+            "type": "object",
+            "properties": {
+              "count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "names": {
+                "type": "array",
+                "maxItems": 50,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "required": [
+              "count",
+              "names"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
-          "jobs"
+          "jobs",
+          "passed"
         ],
         "additionalProperties": false
       }
