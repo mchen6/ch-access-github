@@ -234,7 +234,8 @@ test('failedJobs at an attempt: asks filter "all", keeps that attempt\'s jobs on
   const twin = await failedJobs({repo: 'a/b', runId: '1', attempt: 1}, fakeCtx({actions_list: pageOf([job(1, 'Build documentation', 'failure', {run_attempt: 1}), job(2, 'Build documentation', 'success', {run_attempt: 2})])}));
   assert.deepStrictEqual([twin.output.jobs.map((j) => [j.jobId, j.name]), twin.output.passed, twin.output.attempt], [[['1', 'Build documentation']], {count: 0, names: []}, 1]);
   // (none ran at that attempt, or none at all: refused, never answered with what ran before it)
-  await assert.rejects(failedJobs({repo: 'a/b', runId: '1', attempt: 3}, fakeCtx({actions_list: pageOf([job(1, 'x', 'failure', {run_attempt: 1}), job(2, 'y', 'success', {run_attempt: 2})])})),
+  // (an every-attempt listing: y failed at 1, re-run and passed at 2)
+  await assert.rejects(failedJobs({repo: 'a/b', runId: '1', attempt: 3}, fakeCtx({actions_list: pageOf([job(1, 'x', 'failure', {run_attempt: 1}), job(3, 'y', 'failure', {run_attempt: 1}), job(2, 'y', 'success', {run_attempt: 2})])})),
     (e) => e.code === 'ATTEMPT_NOT_FOUND');
   await assert.rejects(failedJobs({repo: 'a/b', runId: '1', attempt: 3}, fakeCtx({actions_list: pageOf([])})), (e) => e.code === 'ATTEMPT_NOT_FOUND');
   // (a job with no whole run_attempt in an "all" listing: the listing is invalid, never read as some attempt's)
@@ -335,4 +336,33 @@ test('at an attempt, an "all" listing that cannot be said whole is refused, neve
 test('passed counts the jobs that passed, a name listed once; a name may be both a passed and a failed job\'s', async () => {
   const {output} = await failedJobs({repo: 'a/b', runId: '1'}, fakeCtx({actions_list: pageOf([job(1, 'test', 'success'), job(2, 'test', 'success'), job(3, 'test', 'failure'), job(4, 'lint', 'success')])}));
   assert.deepStrictEqual([output.passed, output.jobs.map((j) => j.name)], [{count: 3, names: ['test', 'lint']}, ['test']]);
+});
+
+// From the review of the attempt read: a listing that isn't every attempt's -- a server that dropped the filter answers
+// each job's latest only -- would read as an earlier attempt's record. Where any job is above attempt 1, some name must
+// show at two attempts (the listing holds more than the latest), or it is refused, never read as that attempt's.
+test('at an attempt, a listing that shows each job at one attempt only, some above 1, is refused: not every attempt\'s', async () => {
+  // ("re-run failed jobs" of X, as the latest listing gives it: X at 2, Y kept at 1)
+  const latestOnly = pageOf([job(1, 'X', 'failure', {run_attempt: 2}), job(2, 'Y', 'success', {run_attempt: 1})]);
+  await assert.rejects(failedJobs({repo: 'a/b', runId: '1', attempt: 1}, fakeCtx({actions_list: latestOnly})),
+    (e) => e.code === 'REMOTE_ANSWER_INVALID' && /not every attempt's/.test(e.message));
+  // (every attempt's: X at 1 and at 2)
+  const all = pageOf([job(3, 'X', 'failure', {run_attempt: 1}), job(1, 'X', 'failure', {run_attempt: 2}), job(2, 'Y', 'success', {run_attempt: 1})]);
+  const at1 = await failedJobs({repo: 'a/b', runId: '1', attempt: 1}, fakeCtx({actions_list: all}));
+  assert.deepStrictEqual([at1.output.jobs.map((j) => j.jobId), at1.output.attempt], [['3'], 1]);
+});
+
+// (an entry that is no job refuses the listing at an attempt too, as it does without one)
+test('at an attempt, an entry that is no object refuses the listing', async () => {
+  for (const bad of [null, 'x', 3]) {
+    const listing = pageOf([job(1, 'A', 'failure', {run_attempt: 1}), bad]);
+    await assert.rejects(failedJobs({repo: 'a/b', runId: '1', attempt: 1}, fakeCtx({actions_list: listing})), (e) => e.code === 'REMOTE_ANSWER_INVALID', String(bad));
+  }
+});
+
+// (the page limit at an attempt: every attempt's jobs count together, and the message says so)
+test('at an attempt, more jobs than the pages hold says every attempt\'s jobs count together', async () => {
+  const big = (args) => ({result: {content: [{type: 'text', text: JSON.stringify({jobs: {total_count: 1001, jobs: [job(args.page, 'A', 'failure', {run_attempt: 1})]}})}]}});
+  await assert.rejects(failedJobs({repo: 'a/b', runId: '1', attempt: 1}, fakeCtx({actions_list: big})),
+    (e) => e.code === 'JOBS_INCOMPLETE' && /run 1's attempts together have more jobs than 10 pages of 100 hold/.test(e.message));
 });
