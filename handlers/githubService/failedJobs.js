@@ -4,7 +4,8 @@
 // the jobs that passed, by name, and the latest attempt the jobs listed show:
 // the highest run_attempt among them (lib/jobs.js collectJobs, which refuses a
 // listing it can't say whole, or the attempt of); at an attempt, that attempt's
-// jobs alone.
+// jobs alone, or ATTEMPT_NOT_FOUND / ATTEMPT_NOT_SAID where the listing can't
+// say them (lib/jobs.js atAttempt).
 const {collectJobs} = require('../../lib/jobs');
 const {parseRepo, isId, invalid} = require('../../lib/input');
 

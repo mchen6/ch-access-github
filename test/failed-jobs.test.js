@@ -233,11 +233,10 @@ test('failedJobs at an attempt: asks filter "all", keeps that attempt\'s jobs on
   // (the twin: that attempt failed the job)
   const twin = await failedJobs({repo: 'a/b', runId: '1', attempt: 1}, fakeCtx({actions_list: pageOf([job(1, 'Build documentation', 'failure', {run_attempt: 1}), job(2, 'Build documentation', 'success', {run_attempt: 2})])}));
   assert.deepStrictEqual([twin.output.jobs.map((j) => [j.jobId, j.name]), twin.output.passed, twin.output.attempt], [[['1', 'Build documentation']], {count: 0, names: []}, 1]);
-  // (none ran at that attempt: the attempt said is the one they show, never the one asked)
-  const none = await failedJobs({repo: 'a/b', runId: '1', attempt: 3}, fakeCtx({actions_list: pageOf([job(1, 'x', 'failure', {run_attempt: 1}), job(2, 'y', 'success', {run_attempt: 2})])}));
-  assert.deepStrictEqual([none.output.jobs.map((j) => j.name), none.output.passed, none.output.attempt], [['x'], {count: 1, names: ['y']}, 2]);
-  const empty = await failedJobs({repo: 'a/b', runId: '1', attempt: 3}, fakeCtx({actions_list: pageOf([])}));
-  assert.deepStrictEqual(empty.output, {jobs: [], passed: {count: 0, names: []}});
+  // (none ran at that attempt, or none at all: refused, never answered with what ran before it)
+  await assert.rejects(failedJobs({repo: 'a/b', runId: '1', attempt: 3}, fakeCtx({actions_list: pageOf([job(1, 'x', 'failure', {run_attempt: 1}), job(2, 'y', 'success', {run_attempt: 2})])})),
+    (e) => e.code === 'ATTEMPT_NOT_FOUND');
+  await assert.rejects(failedJobs({repo: 'a/b', runId: '1', attempt: 3}, fakeCtx({actions_list: pageOf([])})), (e) => e.code === 'ATTEMPT_NOT_FOUND');
   // (a job with no whole run_attempt in an "all" listing: the listing is invalid, never read as some attempt's)
   for (const bad of ['3', null, undefined, 0, 1.5]) {
     const listing = pageOf([job(1, 'x', 'failure', {run_attempt: 1}), job(2, 'y', 'success', {run_attempt: bad})]);
@@ -281,9 +280,39 @@ test('failedJobs at an attempt: a job not re-run there is still that attempt\'s,
   assert.deepStrictEqual([at2.output.jobs.map((j) => [j.jobId, j.name]), at2.output.passed, at2.output.attempt], [[['1', 'A']], {count: 1, names: ['B']}, 2]);
   const at1 = await failedJobs({repo: 'a/b', runId: '1', attempt: 1}, fakeCtx({actions_list: listing}));
   assert.deepStrictEqual([at1.output.jobs.map((j) => j.name), at1.output.attempt], [['A', 'B'], 1]);
-  // (an attempt no job ran at says no attempt, whatever ran before it)
-  const at4 = await failedJobs({repo: 'a/b', runId: '1', attempt: 4}, fakeCtx({actions_list: listing}));
-  assert.strictEqual(at4.output.attempt, 3, 'the highest attempt it shows, never the one asked');
+  // (an attempt no job ran at is refused: never answered with another attempt's jobs)
+  await assert.rejects(failedJobs({repo: 'a/b', runId: '1', attempt: 4}, fakeCtx({actions_list: listing})),
+    (e) => e.code === 'ATTEMPT_NOT_FOUND' && /run 1 shows no job at attempt 4/.test(e.message));
+});
+
+// From /code-review medium on the attempt read: a job is matched across attempts by its name, so where a name is more
+// than one job, an attempt holds them all only when it re-ran as many of them as the attempt before ran; re-run in part,
+// which of them it re-ran can't be told, and the attempt is refused (ATTEMPT_NOT_SAID), never answered with one dropped.
+// Re-run all, every one of them is that attempt's.
+test('at an attempt, same-named jobs re-run in part are refused; re-run all, all are kept', async () => {
+  const part = pageOf([job(1, 'build', 'success', {run_attempt: 1}), job(2, 'build', 'failure', {run_attempt: 1}), job(3, 'build', 'success', {run_attempt: 2})]);
+  await assert.rejects(failedJobs({repo: 'a/b', runId: '1', attempt: 2}, fakeCtx({actions_list: part})),
+    (e) => e.code === 'ATTEMPT_NOT_SAID' && /run 1's attempt 2 can't be told from its jobs: 2 jobs share one name, and attempt 2 ran 1 of them/.test(e.message));
+  // (attempt 1 is said: nothing after it is read)
+  const at1 = await failedJobs({repo: 'a/b', runId: '1', attempt: 1}, fakeCtx({actions_list: part}));
+  assert.deepStrictEqual([at1.output.jobs.map((j) => j.jobId), at1.output.passed.count], [['2'], 1]);
+  const all = pageOf([job(1, 'build', 'success', {run_attempt: 1}), job(2, 'build', 'failure', {run_attempt: 1}),
+    job(3, 'build', 'success', {run_attempt: 2}), job(4, 'build', 'failure', {run_attempt: 2})]);
+  const at2 = await failedJobs({repo: 'a/b', runId: '1', attempt: 2}, fakeCtx({actions_list: all}));
+  assert.deepStrictEqual([at2.output.jobs.map((j) => j.jobId), at2.output.passed.count, at2.output.attempt], [['4'], 1, 2]);
+});
+
+// (a job with no name can't be matched across attempts at all: nameless jobs at more than one attempt up to the one
+// asked are refused; at one attempt only, each is counted)
+test('at an attempt, nameless jobs at more than one attempt are refused; at one, each is counted', async () => {
+  const two = pageOf([job(1, undefined, 'success', {run_attempt: 1}), job(2, 'A', 'failure', {run_attempt: 1}), job(3, 'A', 'success', {run_attempt: 2}),
+    job(4, undefined, 'success', {run_attempt: 2})]);
+  await assert.rejects(failedJobs({repo: 'a/b', runId: '1', attempt: 2}, fakeCtx({actions_list: two})),
+    (e) => e.code === 'ATTEMPT_NOT_SAID' && /jobs with no name ran at more than one attempt/.test(e.message));
+  const one = pageOf([job(1, undefined, 'success', {run_attempt: 1}), job(5, undefined, 'success', {run_attempt: 1}), job(2, 'A', 'failure', {run_attempt: 1}),
+    job(3, 'A', 'success', {run_attempt: 2})]);
+  const at2 = await failedJobs({repo: 'a/b', runId: '1', attempt: 2}, fakeCtx({actions_list: one}));
+  assert.deepStrictEqual([at2.output.jobs, at2.output.passed.count], [[], 3]);
 });
 
 // With #18's rule: a list that can't be said whole is refused, so no partial passed is ever said.
