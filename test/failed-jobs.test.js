@@ -194,6 +194,10 @@ test('failedJobs says the jobs that passed, by name, as the listing gives them: 
   const exo = await failedJobs({repo: 'exo-explore/exo', runId: '46102567344'}, fakeCtx({actions_list: pageOf([
     job(5, 'Cluster scenarios (ubuntu-24.04-arm)', 'failure'), job(6, 'Cluster scenarios (macos-26)', 'success'), job(7, 'Cluster scenarios (ubuntu-latest)', 'success')])}));
   assert.deepStrictEqual(exo.output.passed, {count: 2, names: ['Cluster scenarios (macos-26)', 'Cluster scenarios (ubuntu-latest)']});
+  // (no other call: the same one listing)
+  const ctx = fakeCtx({actions_list: pageOf([job(5, 'a', 'failure'), job(6, 'b', 'success')])});
+  await failedJobs({repo: 'a/b', runId: '1'}, ctx);
+  assert.strictEqual(ctx.calls.length, 1);
 });
 
 test('passed: only success counts; the first 50 named, all counted; a name whole, as a failed job\'s is (redaction comes before any cut, in the pack); the same name once; one with no name is counted, not named', async () => {
