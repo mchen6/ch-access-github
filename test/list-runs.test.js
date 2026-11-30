@@ -133,7 +133,7 @@ test('listRuns gives each run its event, as GitHub names it', async () => {
 // page (new runs push older ones down between calls) is listed once.
 const synthetic = (from, n) => Array.from({length: n}, (_, i) => ({
   id: 9000000000 - (from + i), head_sha: 'a'.repeat(40), created_at: '2026-11-10T07:28:18Z',
-  html_url: `https://github.com/example/repo/actions/runs/${9000000000 - (from + i)}`, conclusion: 'success', name: 'CI', event: 'push', run_attempt: 1, workflow_id: 7
+  html_url: `https://github.invalid/example/repo/actions/runs/${9000000000 - (from + i)}`, conclusion: 'success', name: 'CI', event: 'push', run_attempt: 1, workflow_id: 7
 }));
 const answer = (runs) => ({result: {content: [{type: 'text', text: JSON.stringify({total_count: 1000, workflow_runs: runs})}]}});
 const pages = (byPage) => (args) => answer(byPage[(args.page || 1) - 1] || []);
@@ -169,6 +169,28 @@ test('listRuns lists a run once when new runs push it onto the next page between
   assert.strictEqual(output.runs.length, 198);
 });
 
+test('every page keeps the branch filter', async () => {
+  const ctx = fakeCtx({actions_list: pages([synthetic(0, 100), synthetic(100, 100)])});
+  await listRuns({repo: 'example/repo', branch: 'main', limit: 200}, ctx);
+  assert.strictEqual(ctx.calls.length, 2);
+  for (const c of ctx.calls) assert.deepStrictEqual(c.args.workflow_runs_filter, {branch: 'main'});
+});
+
+test('within one page, a run is taken as GitHub sent it; only one an earlier page listed is skipped', async () => {
+  const twice = synthetic(0, 50);
+  twice[1] = {...twice[0]};
+  const ctx = fakeCtx({actions_list: pages([twice])});
+  assert.strictEqual((await listRuns({repo: 'example/repo', limit: 50}, ctx)).output.runs.length, 50, 'as a single listing always was');
+});
+
+test('a run with no usable id is refused, never skipped as a repeat', async () => {
+  const bad = synthetic(0, 100);
+  delete bad[3].id;
+  delete bad[4].id;
+  const ctx = fakeCtx({actions_list: pages([bad])});
+  await assert.rejects(listRuns({repo: 'example/repo', limit: 100}, ctx), (err) => err.code === 'REMOTE_ANSWER_INVALID' && /no usable id/.test(err.message));
+});
+
 test('listRuns takes a limit up to 300, never more', async () => {
   const ctx = fakeCtx({});
   await assert.rejects(listRuns({repo: 'a/b', limit: 301}, ctx), (err) => err.code === 'INPUT_REJECTED' && /from 1 to 300/.test(err.message));
@@ -179,7 +201,7 @@ test('listRuns takes a limit up to 300, never more', async () => {
 
 test('a later page that fails refuses the whole listing, never a part of it', async () => {
   const ctx = fakeCtx({actions_list: (args) => (args.page === 2
-    ? {result: {isError: true, content: [{type: 'text', text: 'failed to list workflow runs: GET https://api.github.com/x: 502 Bad Gateway'}]}}
+    ? {result: {isError: true, content: [{type: 'text', text: 'failed to list workflow runs: GET https://api.github.invalid/x: 502 Bad Gateway'}]}}
     : answer(synthetic(0, 100)))});
   await assert.rejects(listRuns({repo: 'example/repo', limit: 200}, ctx), (err) => err.code === 'REMOTE_FAILED');
 });

@@ -36,12 +36,16 @@ module.exports = async (input, ctx) => {
     const {error, body} = await request(ctx, 'listRuns', {...where, perPage, ...(page > 1 ? {page} : {}), ...(branch !== undefined ? {workflow_runs_filter: {branch}} : {})});
     if (error != null) throw ctx.error('REMOTE_FAILED', `GitHub's server could not list the runs of ${input.repo}${causeOf(error)}`, refusalDetails(error));
     if (body == null || !Array.isArray(body.workflow_runs)) throw ctx.error('REMOTE_ANSWER_INVALID', `GitHub's server answered the runs of ${input.repo} without a runs list`);
-    for (const r of body.workflow_runs.slice(0, perPage)) {
-      const key = r != null ? String(r.id) : null;
+    // (a run an EARLIER page listed is skipped; within one page, the page
+    // is taken as GitHub sent it, as a single listing always was. A run with
+    // no usable id has no key: it reaches the check below, never skipped)
+    const page_ = body.workflow_runs.slice(0, perPage);
+    for (const r of page_) {
+      const key = r != null && NEEDED.id(r.id) ? String(r.id) : null;
       if (key != null && seen.has(key)) continue;
-      if (key != null) seen.add(key);
       if (listed.length < limit) listed.push(r);
     }
+    for (const r of page_) if (r != null && NEEDED.id(r.id)) seen.add(String(r.id));
     if (body.workflow_runs.length < perPage) break;
   }
   for (const r of listed) {
