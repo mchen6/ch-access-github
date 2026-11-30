@@ -61,6 +61,14 @@
                 "workflow": {
                   "type": "string"
                 },
+                "event": {
+                  "title": "the event that started the run, as GitHub names it (for example push, pull_request, schedule); null when GitHub gave none",
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "pattern": "^[a-z_]{1,64}$"
+                },
                 "url": {
                   "type": "string"
                 },
@@ -82,6 +90,7 @@
                 "branch",
                 "createdAt",
                 "workflow",
+                "event",
                 "url"
               ],
               "additionalProperties": false

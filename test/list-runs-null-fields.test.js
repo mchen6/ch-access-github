@@ -62,7 +62,7 @@ test('a run that has everything is listed as before, with its workflowId', async
   const {output} = await list([recorded[0]]);
   assert.ok(valid(output), JSON.stringify(valid.errors));
   assert.deepStrictEqual(output.runs[0], {runId: String(recorded[0].id), conclusion: recorded[0].conclusion, commit: recorded[0].head_sha, branch: recorded[0].head_branch,
-    createdAt: recorded[0].created_at, workflow: recorded[0].name, url: recorded[0].html_url, workflowId: String(recorded[0].workflow_id), attempt: recorded[0].run_attempt});
+    createdAt: recorded[0].created_at, workflow: recorded[0].name, event: recorded[0].event, url: recorded[0].html_url, workflowId: String(recorded[0].workflow_id), attempt: recorded[0].run_attempt});
 });
 
 test('an entry that is no run is an honest error; an id sent as digits is a run\'s', async() => {
@@ -74,4 +74,16 @@ test('a run past the limit is not read, whatever it lacks', async() => {
   const runs = [recorded[0], withField('head_sha', MISSING)];
   const {output} = await listRuns({repo: 'mchen6/countinghouse', limit: 1}, fakeCtx({actions_list: {result: {content: [{type: 'text', text: JSON.stringify({workflow_runs: runs})}]}}}));
   assert.strictEqual(output.runs.length, 1);
+});
+
+// An event that isn't a plain event name (missing, empty, not a string, or not
+// lowercase letters and underscores) is null: the pack then leaves the run out
+// of its window, never takes it for one of the repository's own
+for (const value of [null, MISSING, '', 7, 'Push', 'push ', 'pull-request', 'x'.repeat(65)]) {
+  test(`event ${named(value)}: null, and the list answers`, async() => {
+    assert.strictEqual((await first('event', value)).event, null);
+  });
+}
+test('event: a plain event name passes as it is', async() => {
+  for (const e of ['push', 'pull_request_target', 'workflow_dispatch', 'dynamic']) assert.strictEqual((await first('event', e)).event, e);
 });

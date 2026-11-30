@@ -5,6 +5,10 @@ const {parseRepo, isId, invalid} = require('../../lib/input');
 
 const text = (v) => typeof v === 'string' && v !== '';
 const whole = (v) => Number.isSafeInteger(v) && v >= 1;
+// (GitHub's event names are lowercase words joined by underscores; anything
+// else is no event the pack could trust, so it is null and the pack leaves the
+// run out of its window)
+const eventName = (v) => (typeof v === 'string' && /^[a-z_]{1,64}$/.test(v) ? v : null);
 // What a run can't be listed without: an answer missing one is refused whole,
 // never a partial list. (What GitHub may leave out -- a run's branch, name or
 // workflow id -- loses nothing.)
@@ -36,6 +40,7 @@ module.exports = async (input, ctx) => {
     branch: text(r.head_branch) ? r.head_branch : null,
     createdAt: r.created_at,
     workflow: text(r.name) ? r.name : '',
+    event: eventName(r.event),
     url: r.html_url,
     ...(whole(r.run_attempt) ? {attempt: r.run_attempt} : {}),
     ...(whole(r.workflow_id) ? {workflowId: String(r.workflow_id)} : {})

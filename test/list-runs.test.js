@@ -18,11 +18,12 @@ test('listRuns maps the server\'s fields and never returns emails', async () => 
     branch: 'r2-1-task1',
     createdAt: '2026-11-10T07:28:18Z',
     workflow: 'CI',
+    event: 'pull_request',
     url: recorded.find((r) => r.id === 42775507169).html_url,
     attempt: 1,
     workflowId: String(recorded.find((r) => r.id === 42775507169).workflow_id)
   });
-  for (const r of output.runs) assert.deepStrictEqual(Object.keys(r), ['runId', 'conclusion', 'commit', 'branch', 'createdAt', 'workflow', 'url', 'attempt', 'workflowId']);
+  for (const r of output.runs) assert.deepStrictEqual(Object.keys(r), ['runId', 'conclusion', 'commit', 'branch', 'createdAt', 'workflow', 'event', 'url', 'attempt', 'workflowId']);
   const text = JSON.stringify(output);
   assert.ok(!text.includes('removed@example.invalid'), 'no email passes through');
   assert.ok(!text.includes('Example Author'), 'no git identity name passes through');
@@ -105,7 +106,7 @@ test('listRuns omits an attempt that is absent or malformed, never passing it th
   for (const bad of [undefined, null, 0, -1, 1.5, '2', true, [2], {n: 2}, Number.MAX_SAFE_INTEGER + 1]) {
     const r = await runWith(bad);
     assert.ok(!('attempt' in r), `${JSON.stringify(bad)}: ${JSON.stringify(r)}`);
-    assert.deepStrictEqual(Object.keys(r), ['runId', 'conclusion', 'commit', 'branch', 'createdAt', 'workflow', 'url', 'workflowId']);
+    assert.deepStrictEqual(Object.keys(r), ['runId', 'conclusion', 'commit', 'branch', 'createdAt', 'workflow', 'event', 'url', 'workflowId']);
   }
 });
 
@@ -115,4 +116,14 @@ test('the output schema allows attempt as an optional whole number from 1', () =
   assert.strictEqual(item.properties.attempt.type, 'integer');
   assert.strictEqual(item.properties.attempt.minimum, 1);
   assert.ok(!item.required.includes('attempt'));
+});
+
+// The event that started each run, so the pack can count only the runs a fork
+// can't start: GitHub's own name for it, every run's kept
+test('listRuns gives each run its event, as GitHub names it', async () => {
+  const ctx = fakeCtx({actions_list: fixture('list_workflow_runs')});
+  const {output} = await listRuns({repo: 'mchen6/countinghouse', limit: 50}, ctx);
+  const count = {};
+  for (const r of output.runs) count[r.event] = (count[r.event] || 0) + 1;
+  assert.deepStrictEqual(count, {pull_request: 27, push: 12, dynamic: 11});
 });
