@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const {fakeCtx, fixture, body} = require('./fake-ctx');
 const failedJobs = require('../handlers/githubService/failedJobs');
-const {collectFailedJobs} = require('../lib/jobs');
+const {collectFailedJobs, collectJobs} = require('../lib/jobs');
 
 test('failedJobs reads the nested jobs list and keeps only failed jobs with their steps', async () => {
   const ctx = fakeCtx({actions_list: fixture('list_workflow_jobs')});
@@ -31,12 +31,36 @@ test('a page shorter than total_count is followed by the next page', async () =>
   assert.deepStrictEqual(ctx.calls.map((c) => c.args.page), [1, 2]);
 });
 
-test('an empty page before total_count ends the walk, refused: never an answer, or an attempt, from part of the list', async () => {
+test('an empty page ends the walk even when total_count says more; then no attempt is said, from part of a list', async () => {
   const empty = {result: {content: [{type: 'text', text: JSON.stringify({jobs: {total_count: 9, jobs: []}})}]}};
   const ctx = fakeCtx({actions_list: (args) => (args.page === 1 ? fixture('list_workflow_jobs-page') : empty)});
-  await assert.rejects(collectFailedJobs(ctx, {owner: 'mchen6', repo: 'countinghouse', runId: '42775507169'}, 2),
-    (err) => err.code === 'REMOTE_ANSWER_INVALID' && /ended before its total_count/.test(err.message));
+  const got = await collectJobs(ctx, {owner: 'mchen6', repo: 'countinghouse', runId: '42775507169'}, 2);
   assert.deepStrictEqual(ctx.calls.map((c) => c.args.page), [1, 2]);
+  assert.ok(Array.isArray(got.jobs));
+  assert.ok(!('attempt' in got), JSON.stringify(got));
+});
+
+test('pages that disagree (a re-run began between them) say no attempt: total_count changed, or a job listed twice', async () => {
+  const all = body('list_workflow_jobs').jobs.jobs;
+  const at = (jobs, total) => ({result: {content: [{type: 'text', text: JSON.stringify({jobs: {total_count: total, jobs}})}]}});
+  const where = {owner: 'mchen6', repo: 'countinghouse', runId: '42775507169'};
+  let got = await collectJobs(fakeCtx({actions_list: (args) => (args.page === 1 ? at([all[0]], 2) : at([all[1]], 3))}), where, 1);
+  assert.ok(!('attempt' in got), JSON.stringify(got));
+  got = await collectJobs(fakeCtx({actions_list: (args) => (args.page === 1 ? at([all[0]], 2) : at([{...all[0], run_attempt: 2}], 2))}), where, 1);
+  assert.ok(!('attempt' in got), JSON.stringify(got));
+});
+
+test('more jobs than the pages hold is known from the first page: JOBS_INCOMPLETE after one call', async () => {
+  const all = body('list_workflow_jobs').jobs.jobs;
+  const ctx = fakeCtx({actions_list: {result: {content: [{type: 'text', text: JSON.stringify({jobs: {total_count: 5000, jobs: all}})}]}}});
+  await assert.rejects(collectJobs(ctx, {owner: 'mchen6', repo: 'countinghouse', runId: '42775507169'}, 100), (err) => err.code === 'JOBS_INCOMPLETE');
+  assert.strictEqual(ctx.calls.length, 1);
+});
+
+test('the jobs alone (collectFailedJobs) read no run_attempt', async () => {
+  const all = body('list_workflow_jobs').jobs.jobs;
+  const ctx = fakeCtx({actions_list: {result: {content: [{type: 'text', text: JSON.stringify({jobs: {total_count: all.length, jobs: all.map((j) => ({...j, run_attempt: '1'}))}})}]}}});
+  assert.ok(Array.isArray(await collectFailedJobs(ctx, {owner: 'mchen6', repo: 'countinghouse', runId: '42775507169'}, 100)));
 });
 
 // From /code-review medium on ch-access-github#1.

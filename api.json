@@ -21,7 +21,7 @@
           },
           {
             "name": "failedJobs",
-            "description": "A run's jobs that failed or timed out, every page of them, each with every step's name and conclusion, and attempt: the latest attempt the jobs listed show (the highest run_attempt among them, failed or not), left out when no job is listed. A listing with a job without a whole run_attempt, or one that ends before its total_count, is refused.",
+            "description": "A run's jobs that failed or timed out, every page of them, each with every step's name and conclusion, and attempt: the latest attempt the jobs listed show (the highest run_attempt among them, failed or not), left out when no job is listed or the list can't be said whole (a page ended it before its total_count, the pages disagreed, a job was listed twice). A listing with a job without a whole run_attempt is refused.",
             "input": {
               "schema": "/githubService/failedJobs/input"
             },
