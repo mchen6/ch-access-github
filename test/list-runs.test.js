@@ -47,7 +47,7 @@ test('listRuns passes a branch filter through', async () => {
 test('listRuns validates its input', async () => {
   const ctx = fakeCtx({});
   const invalid = (err) => err.code === 'INPUT_REJECTED';
-  for (const bad of [null, {}, {repo: 'mchen6', limit: 5}, {repo: 'a/b/c', limit: 5}, {repo: 'a/b', limit: 0}, {repo: 'a/b', limit: 101}, {repo: 'a/b', limit: 2.5}, {repo: 'a/b', limit: 5, branch: 3}, {repo: 'a/b', limit: 5, branch: ''}]) {
+  for (const bad of [null, {}, {repo: 'mchen6', limit: 5}, {repo: 'a/b/c', limit: 5}, {repo: 'a/b', limit: 0}, {repo: 'a/b', limit: 301}, {repo: 'a/b', limit: 2.5}, {repo: 'a/b', limit: 5, branch: 3}, {repo: 'a/b', limit: 5, branch: ''}]) {
     await assert.rejects(listRuns(bad, ctx), invalid, JSON.stringify(bad));
   }
   assert.strictEqual(ctx.calls.length, 0);
@@ -126,4 +126,82 @@ test('listRuns gives each run its event, as GitHub names it', async () => {
   const count = {};
   for (const r of output.runs) count[r.event] = (count[r.event] || 0) + 1;
   assert.deepStrictEqual(count, {pull_request: 27, push: 12, dynamic: 11});
+});
+
+// Paging (up to 300 runs, in pages of 100: at most three calls). The first page is asked as a single listing always
+// was (no page argument); the next ones name their page. A short page ends the listing; a run seen on an earlier
+// page (new runs push older ones down between calls) is listed once.
+const synthetic = (from, n) => Array.from({length: n}, (_, i) => ({
+  id: 9000000000 - (from + i), head_sha: 'a'.repeat(40), created_at: '2026-11-10T07:28:18Z',
+  html_url: `https://github.invalid/example/repo/actions/runs/${9000000000 - (from + i)}`, conclusion: 'success', name: 'CI', event: 'push', run_attempt: 1, workflow_id: 7
+}));
+const answer = (runs) => ({result: {content: [{type: 'text', text: JSON.stringify({total_count: 1000, workflow_runs: runs})}]}});
+const pages = (byPage) => (args) => answer(byPage[(args.page || 1) - 1] || []);
+
+test('listRuns pages past 100: three calls of 100 for 250, every run once, newest first', async () => {
+  const ctx = fakeCtx({actions_list: pages([synthetic(0, 100), synthetic(100, 100), synthetic(200, 100)])});
+  const {output} = await listRuns({repo: 'example/repo', limit: 250}, ctx);
+  assert.strictEqual(output.runs.length, 250);
+  assert.strictEqual(new Set(output.runs.map((r) => r.runId)).size, 250);
+  assert.strictEqual(output.runs[0].runId, String(9000000000));
+  assert.strictEqual(output.runs[249].runId, String(9000000000 - 249));
+  assert.deepStrictEqual(ctx.calls.map((c) => c.args), [
+    {method: 'list_workflow_runs', owner: 'example', repo: 'repo', perPage: 100},
+    {method: 'list_workflow_runs', owner: 'example', repo: 'repo', perPage: 100, page: 2},
+    {method: 'list_workflow_runs', owner: 'example', repo: 'repo', perPage: 100, page: 3}
+  ]);
+});
+
+test('listRuns stops at a short page: a repository with fewer runs than asked is listed in the calls it needs', async () => {
+  const two = fakeCtx({actions_list: pages([synthetic(0, 100), synthetic(100, 30)])});
+  assert.strictEqual((await listRuns({repo: 'example/repo', limit: 300}, two)).output.runs.length, 130);
+  assert.strictEqual(two.calls.length, 2);
+  const one = fakeCtx({actions_list: pages([synthetic(0, 40)])});
+  assert.strictEqual((await listRuns({repo: 'example/repo', limit: 300}, one)).output.runs.length, 40);
+  assert.strictEqual(one.calls.length, 1);
+});
+
+test('listRuns lists a run once when new runs push it onto the next page between calls', async () => {
+  // (two new runs started between the calls: page 2 begins with page 1's last two)
+  const ctx = fakeCtx({actions_list: pages([synthetic(0, 100), synthetic(98, 100)])});
+  const {output} = await listRuns({repo: 'example/repo', limit: 200}, ctx);
+  assert.strictEqual(new Set(output.runs.map((r) => r.runId)).size, output.runs.length, 'no run twice');
+  assert.strictEqual(output.runs.length, 198);
+});
+
+test('every page keeps the branch filter', async () => {
+  const ctx = fakeCtx({actions_list: pages([synthetic(0, 100), synthetic(100, 100)])});
+  await listRuns({repo: 'example/repo', branch: 'main', limit: 200}, ctx);
+  assert.strictEqual(ctx.calls.length, 2);
+  for (const c of ctx.calls) assert.deepStrictEqual(c.args.workflow_runs_filter, {branch: 'main'});
+});
+
+test('within one page, a run is taken as GitHub sent it; only one an earlier page listed is skipped', async () => {
+  const twice = synthetic(0, 50);
+  twice[1] = {...twice[0]};
+  const ctx = fakeCtx({actions_list: pages([twice])});
+  assert.strictEqual((await listRuns({repo: 'example/repo', limit: 50}, ctx)).output.runs.length, 50, 'as a single listing always was');
+});
+
+test('a run with no usable id is refused, never skipped as a repeat', async () => {
+  const bad = synthetic(0, 100);
+  delete bad[3].id;
+  delete bad[4].id;
+  const ctx = fakeCtx({actions_list: pages([bad])});
+  await assert.rejects(listRuns({repo: 'example/repo', limit: 100}, ctx), (err) => err.code === 'REMOTE_ANSWER_INVALID' && /no usable id/.test(err.message));
+});
+
+test('listRuns takes a limit up to 300, never more', async () => {
+  const ctx = fakeCtx({});
+  await assert.rejects(listRuns({repo: 'a/b', limit: 301}, ctx), (err) => err.code === 'INPUT_REJECTED' && /from 1 to 300/.test(err.message));
+  assert.strictEqual(ctx.calls.length, 0);
+  const schema = require('../schema.json').githubService.listRuns.input.properties.limit;
+  assert.deepStrictEqual([schema.minimum, schema.maximum], [1, 300]);
+});
+
+test('a later page that fails refuses the whole listing, never a part of it', async () => {
+  const ctx = fakeCtx({actions_list: (args) => (args.page === 2
+    ? {result: {isError: true, content: [{type: 'text', text: 'failed to list workflow runs: GET https://api.github.invalid/x: 502 Bad Gateway'}]}}
+    : answer(synthetic(0, 100)))});
+  await assert.rejects(listRuns({repo: 'example/repo', limit: 200}, ctx), (err) => err.code === 'REMOTE_FAILED');
 });
