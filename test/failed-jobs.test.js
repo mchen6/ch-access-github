@@ -31,23 +31,31 @@ test('a page shorter than total_count is followed by the next page', async () =>
   assert.deepStrictEqual(ctx.calls.map((c) => c.args.page), [1, 2]);
 });
 
-test('an empty page ends the walk even when total_count says more; then no attempt is said, from part of a list', async () => {
-  const empty = {result: {content: [{type: 'text', text: JSON.stringify({jobs: {total_count: 9, jobs: []}})}]}};
-  const ctx = fakeCtx({actions_list: (args) => (args.page === 1 ? fixture('list_workflow_jobs-page') : empty)});
-  const got = await collectJobs(ctx, {owner: 'mchen6', repo: 'countinghouse', runId: '42775507169'}, 2);
-  assert.deepStrictEqual(ctx.calls.map((c) => c.args.page), [1, 2]);
-  assert.ok(Array.isArray(got.jobs));
-  assert.ok(!('attempt' in got), JSON.stringify(got));
-});
-
-test('pages that disagree (a re-run began between them) say no attempt: total_count changed, or a job listed twice', async () => {
+test('a list that can\'t be said whole is refused, the walk ended there: never a partial list, or an attempt from one', async () => {
   const all = body('list_workflow_jobs').jobs.jobs;
   const at = (jobs, total) => ({result: {content: [{type: 'text', text: JSON.stringify({jobs: {total_count: total, jobs}})}]}});
   const where = {owner: 'mchen6', repo: 'countinghouse', runId: '42775507169'};
-  let got = await collectJobs(fakeCtx({actions_list: (args) => (args.page === 1 ? at([all[0]], 2) : at([all[1]], 3))}), where, 1);
-  assert.ok(!('attempt' in got), JSON.stringify(got));
-  got = await collectJobs(fakeCtx({actions_list: (args) => (args.page === 1 ? at([all[0]], 2) : at([{...all[0], run_attempt: 2}], 2))}), where, 1);
-  assert.ok(!('attempt' in got), JSON.stringify(got));
+  const id = (j, n) => ({...j, id: n});
+  for (const [what, pages, why] of [
+    ['an empty page before total_count', [at([id(all[0], 1)], 9), at([], 9)], /a page ended before their total_count/],
+    ['a short page before total_count', [at([id(all[0], 1)], 3), at([], 3)], /a page ended before their total_count/],
+    ['total_count changed', [at([id(all[0], 1)], 2), at([id(all[1], 2)], 3)], /their total_count changed/],
+    ['a job listed twice', [at([id(all[0], 1)], 2), at([id(all[0], 1)], 2)], /a job listed twice/],
+    ['more jobs than total_count', [at([id(all[0], 1), id(all[1], 2)], 1)], /more jobs than their total_count/]]) {
+    const ctx = fakeCtx({actions_list: (args) => pages[Math.min(args.page, pages.length) - 1]});
+    await assert.rejects(collectJobs(ctx, where, what === 'more jobs than total_count' ? 2 : 1), (err) => err.code === 'REMOTE_ANSWER_INVALID' && why.test(err.message), what);
+    await assert.rejects(collectFailedJobs(fakeCtx({actions_list: (args) => pages[Math.min(args.page, pages.length) - 1]}), where, what === 'more jobs than total_count' ? 2 : 1), (err) => err.code === 'REMOTE_ANSWER_INVALID', `${what}: the jobs alone too`);
+  }
+  // (the walk ends where it was refused)
+  const ctx = fakeCtx({actions_list: (args) => (args.page === 1 ? at([id(all[0], 1)], 9) : at([], 9))});
+  await assert.rejects(collectJobs(ctx, where, 1));
+  assert.deepStrictEqual(ctx.calls.map((c) => c.args.page), [1, 2]);
+  // (jobs without an id are not taken for one job listed twice)
+  const {id: a, ...noId0} = all[0];
+  const {id: b, ...noId1} = all[1];
+  assert.ok(a != null && b != null);
+  const whole = await collectJobs(fakeCtx({actions_list: at([noId0, noId1], 2)}), where, 100);
+  assert.strictEqual(whole.attempt, 1);
 });
 
 test('more jobs than the pages hold is known from the first page: JOBS_INCOMPLETE after one call', async () => {
@@ -85,7 +93,9 @@ test('a job list longer than the page cap is an error, never a silent partial li
   const page = fixture('list_workflow_jobs-page');
   const many = {result: {content: [{type: 'text', text: JSON.stringify({jobs: {total_count: 5000, jobs: body('list_workflow_jobs-page').jobs.jobs}})}]}};
   const ctx = fakeCtx({actions_list: (args) => (args.page === 1 ? page : many)});
-  await assert.rejects(collectFailedJobs(ctx, {owner: 'mchen6', repo: 'countinghouse', runId: '42775507169'}, 2), (err) => err.code === 'JOBS_INCOMPLETE');
+  // (page 1 says 4, page 2 says 5000: the pages disagree, refused, never a
+  // partial list; a total past the pages on page 1 is JOBS_INCOMPLETE, below)
+  await assert.rejects(collectFailedJobs(ctx, {owner: 'mchen6', repo: 'countinghouse', runId: '42775507169'}, 2), (err) => err.code === 'REMOTE_ANSWER_INVALID' && /total_count changed/.test(err.message));
 });
 
 // (the final pass on the packs, A12) The message names the status's cause.
@@ -134,8 +144,8 @@ test('the latest attempt across pages: a later page\'s higher attempt is the one
   const all = body('list_workflow_jobs').jobs.jobs;
   const at = (jobs, total) => ({result: {content: [{type: 'text', text: JSON.stringify({jobs: {total_count: total, jobs}})}]}});
   const ctx = fakeCtx({actions_list: (args) => (args.page === 1 ? at([all[0]], 2) : at([{...all[1], run_attempt: 3}], 2))});
-  const {output} = await failedJobs({repo: 'mchen6/countinghouse', runId: '42775507169'}, ctx);
-  assert.strictEqual(output.attempt, 3);
+  const got = await collectJobs(ctx, {owner: 'mchen6', repo: 'countinghouse', runId: '42775507169'}, 1);
+  assert.strictEqual(got.attempt, 3);
 });
 
 test('failedJobs\' output, with and without an attempt, matches its schema', async () => {
