@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const {fakeCtx, fixture, body} = require('./fake-ctx');
 const failedJobs = require('../handlers/githubService/failedJobs');
-const {collectFailedJobs} = require('../lib/jobs');
+const {collectFailedJobs, collectJobs} = require('../lib/jobs');
 
 test('failedJobs reads the nested jobs list and keeps only failed jobs with their steps', async () => {
   const ctx = fakeCtx({actions_list: fixture('list_workflow_jobs')});
@@ -31,11 +31,58 @@ test('a page shorter than total_count is followed by the next page', async () =>
   assert.deepStrictEqual(ctx.calls.map((c) => c.args.page), [1, 2]);
 });
 
-test('an empty page ends the walk even when total_count says more', async () => {
-  const empty = {result: {content: [{type: 'text', text: JSON.stringify({jobs: {total_count: 9, jobs: []}})}]}};
-  const ctx = fakeCtx({actions_list: (args) => (args.page === 1 ? fixture('list_workflow_jobs-page') : empty)});
-  await collectFailedJobs(ctx, {owner: 'mchen6', repo: 'countinghouse', runId: '42775507169'}, 2);
+test('a list that can\'t be said whole is refused, the walk ended there: never a partial list, or an attempt from one', async () => {
+  const all = body('list_workflow_jobs').jobs.jobs;
+  const at = (jobs, total) => ({result: {content: [{type: 'text', text: JSON.stringify({jobs: {total_count: total, jobs}})}]}});
+  const where = {owner: 'mchen6', repo: 'countinghouse', runId: '42775507169'};
+  const id = (j, n) => ({...j, id: n});
+  for (const [what, pages, why] of [
+    ['an empty page before total_count', [at([id(all[0], 1)], 9), at([], 9)], /a page ended before their total_count/],
+    ['a short page before total_count', [at([id(all[0], 1)], 3)], /a page ended before their total_count/],
+    ['total_count changed', [at([id(all[0], 1)], 2), at([id(all[1], 2)], 3)], /their total_count changed/],
+    ['a job listed twice', [at([id(all[0], 1)], 2), at([id(all[0], 1)], 2)], /a job listed twice/],
+    ['more jobs than total_count', [at([id(all[0], 1), id(all[1], 2)], 1)], /more jobs than their total_count/]]) {
+    const ctx = fakeCtx({actions_list: (args) => pages[Math.min(args.page, pages.length) - 1]});
+    // (a short page: one job where a page holds two, total_count 3 -- not empty, short)
+    const perPage = what === 'more jobs than total_count' || what === 'a short page before total_count' ? 2 : 1;
+    await assert.rejects(collectJobs(ctx, where, perPage), (err) => err.code === 'REMOTE_ANSWER_INVALID' && why.test(err.message), what);
+    await assert.rejects(collectFailedJobs(fakeCtx({actions_list: (args) => pages[Math.min(args.page, pages.length) - 1]}), where, perPage), (err) => err.code === 'REMOTE_ANSWER_INVALID', `${what}: the jobs alone too`);
+  }
+  // (the walk ends where it was refused)
+  const ctx = fakeCtx({actions_list: (args) => (args.page === 1 ? at([id(all[0], 1)], 9) : at([], 9))});
+  await assert.rejects(collectJobs(ctx, where, 1));
   assert.deepStrictEqual(ctx.calls.map((c) => c.args.page), [1, 2]);
+  // (jobs without an id, passed ones, are not taken for one job listed twice)
+  const ok = [{...all[0], conclusion: 'success'}, {...all[1], conclusion: 'success'}];
+  const {id: a, ...noId0} = ok[0];
+  const {id: b, ...noId1} = ok[1];
+  assert.ok(a != null && b != null);
+  const whole = await collectJobs(fakeCtx({actions_list: at([noId0, noId1], 2)}), where, 100);
+  assert.strictEqual(whole.attempt, 1);
+});
+
+test('more jobs than the pages hold is known from the first page: JOBS_INCOMPLETE after one call', async () => {
+  const all = body('list_workflow_jobs').jobs.jobs;
+  const ctx = fakeCtx({actions_list: {result: {content: [{type: 'text', text: JSON.stringify({jobs: {total_count: 5000, jobs: all}})}]}}});
+  await assert.rejects(collectJobs(ctx, {owner: 'mchen6', repo: 'countinghouse', runId: '42775507169'}, 100), (err) => err.code === 'JOBS_INCOMPLETE');
+  assert.strictEqual(ctx.calls.length, 1);
+});
+
+test('a failed job without an id is refused, as one without a name is: its id names its log', async () => {
+  const all = body('list_workflow_jobs').jobs.jobs;
+  const failed = all.find((j) => j.conclusion === 'failure');
+  assert.ok(failed != null);
+  const {id, ...noId} = failed;
+  for (const bad of [noId, {...failed, id: null}, {...failed, id: 'x'}, {...failed, id: 0}]) {
+    const ctx = fakeCtx({actions_list: {result: {content: [{type: 'text', text: JSON.stringify({jobs: {total_count: 1, jobs: [bad]}})}]}}});
+    await assert.rejects(collectJobs(ctx, {owner: 'mchen6', repo: 'countinghouse', runId: '42775507169'}, 100), (err) => err.code === 'REMOTE_ANSWER_INVALID' && /a failed job that has no id/.test(err.message), JSON.stringify(bad.id));
+  }
+});
+
+test('the jobs alone (collectFailedJobs) read no run_attempt', async () => {
+  const all = body('list_workflow_jobs').jobs.jobs;
+  const ctx = fakeCtx({actions_list: {result: {content: [{type: 'text', text: JSON.stringify({jobs: {total_count: all.length, jobs: all.map((j) => ({...j, run_attempt: '1'}))}})}]}}});
+  assert.ok(Array.isArray(await collectFailedJobs(ctx, {owner: 'mchen6', repo: 'countinghouse', runId: '42775507169'}, 100)));
 });
 
 // From /code-review medium on ch-access-github#1.
@@ -60,7 +107,9 @@ test('a job list longer than the page cap is an error, never a silent partial li
   const page = fixture('list_workflow_jobs-page');
   const many = {result: {content: [{type: 'text', text: JSON.stringify({jobs: {total_count: 5000, jobs: body('list_workflow_jobs-page').jobs.jobs}})}]}};
   const ctx = fakeCtx({actions_list: (args) => (args.page === 1 ? page : many)});
-  await assert.rejects(collectFailedJobs(ctx, {owner: 'mchen6', repo: 'countinghouse', runId: '42775507169'}, 2), (err) => err.code === 'JOBS_INCOMPLETE');
+  // (page 1 says 4, page 2 says 5000: the pages disagree, refused, never a
+  // partial list; a total past the pages on page 1 is JOBS_INCOMPLETE, below)
+  await assert.rejects(collectFailedJobs(ctx, {owner: 'mchen6', repo: 'countinghouse', runId: '42775507169'}, 2), (err) => err.code === 'REMOTE_ANSWER_INVALID' && /total_count changed/.test(err.message));
 });
 
 // (the final pass on the packs, A12) The message names the status's cause.
@@ -69,10 +118,13 @@ test('a refused job listing names its cause', async () => {
   await assert.rejects(failedJobs({repo: 'o/r', runId: '5'}, ctx), (err) => err.code === 'REMOTE_FAILED' && /could not list the jobs of run 5: access denied \(403\)/.test(err.message));
 });
 
-// The attempt the jobs listed belong to: run_attempt, the same on every job
-// listed (failed or not), or left out (no job, or jobs of more than one). A
-// caller compares it with the attempt listRuns gave: a re-run that began
-// between the two is a list of another attempt.
+// The latest attempt the jobs listed show: the highest run_attempt among
+// them, failed or not (after "Re-run failed jobs" the jobs not re-run keep the
+// attempt before), or left out when no job is listed. A listing with any entry
+// that has no whole run_attempt is refused: the highest of the rest could be
+// a lower bound passed off as the latest. A caller compares the attempt with
+// the one listRuns gave: a re-run that began between the two is a list of
+// another attempt.
 test('failedJobs says the latest attempt its jobs show, from every job listed; none with no job', async () => {
   const {output} = await failedJobs({repo: 'mchen6/countinghouse', runId: '42775507169'}, fakeCtx({actions_list: fixture('list_workflow_jobs')}));
   assert.strictEqual(output.attempt, 1);
@@ -87,11 +139,32 @@ test('failedJobs says the latest attempt its jobs show, from every job listed; n
   // (a re-run of failed jobs: the jobs not re-run keep the attempt before; the latest is the one shown)
   const mixed = await failedJobs({repo: 'mchen6/countinghouse', runId: '42775507169'}, fakeCtx({actions_list: page([all[0], {...all[1], run_attempt: 2}])}));
   assert.strictEqual(mixed.output.attempt, 2);
-  // (an entry that is no job says nothing; the others still do)
-  const holed = await failedJobs({repo: 'mchen6/countinghouse', runId: '42775507169'}, fakeCtx({actions_list: page([all[0], null, all[1]])}));
-  assert.strictEqual(holed.output.attempt, 1);
-  const odd = await failedJobs({repo: 'mchen6/countinghouse', runId: '42775507169'}, fakeCtx({actions_list: page(all.map((j) => ({...j, run_attempt: '1'})))}));
-  assert.strictEqual(odd.output.attempt, undefined, 'a run_attempt that is no whole number says nothing');
+});
+
+test('a listing with any entry lacking a whole run_attempt is refused, never a lower bound for the latest', async () => {
+  const page = (jobs) => ({result: {content: [{type: 'text', text: JSON.stringify({jobs: {total_count: jobs.length, jobs}})}]}});
+  const all = body('list_workflow_jobs').jobs.jobs;
+  const {run_attempt: dropped, ...noAttempt} = all[1];
+  assert.strictEqual(dropped, 1);
+  for (const [what, jobs] of [['an entry that is no job', [all[0], null, all[1]]], ['a job without run_attempt', [all[0], noAttempt]],
+    ['a string', [all[0], {...all[1], run_attempt: '2'}]], ['zero', [{...all[0], run_attempt: 0}]], ['a fraction', [{...all[0], run_attempt: 1.5}]],
+    ['every one malformed', all.map((j) => ({...j, run_attempt: '1'}))]]) {
+    await assert.rejects(failedJobs({repo: 'mchen6/countinghouse', runId: '42775507169'}, fakeCtx({actions_list: page(jobs)})),
+      (err) => err.code === 'REMOTE_ANSWER_INVALID' && /without a whole run_attempt/.test(err.message), what);
+  }
+});
+
+test('the latest attempt across pages: a later page\'s higher attempt is the one said', async () => {
+  const all = body('list_workflow_jobs').jobs.jobs;
+  const at = (jobs, total) => ({result: {content: [{type: 'text', text: JSON.stringify({jobs: {total_count: total, jobs}})}]}});
+  const ctx = fakeCtx({actions_list: (args) => (args.page === 1 ? at([all[0]], 2) : at([{...all[1], run_attempt: 3}], 2))});
+  const got = await collectJobs(ctx, {owner: 'mchen6', repo: 'countinghouse', runId: '42775507169'}, 1);
+  assert.strictEqual(got.attempt, 3);
+  // (and through the handler, its pages full at 100)
+  const full = (n, attempt) => Array.from({length: 100}, (_, k) => ({...all[0], id: n * 1000 + k, run_attempt: attempt}));
+  const handlerCtx = fakeCtx({actions_list: (args) => (args.page === 1 ? at(full(1, 1), 101) : at([{...all[1], id: 9999, run_attempt: 3}], 101))});
+  const {output} = await failedJobs({repo: 'mchen6/countinghouse', runId: '42775507169'}, handlerCtx);
+  assert.strictEqual(output.attempt, 3);
 });
 
 test('failedJobs\' output, with and without an attempt, matches its schema', async () => {
@@ -99,5 +172,9 @@ test('failedJobs\' output, with and without an attempt, matches its schema', asy
   const validate = new Ajv2020({allowUnionTypes: true}).compile(require('../schema.json').githubService.failedJobs.output);
   const {output} = await failedJobs({repo: 'mchen6/countinghouse', runId: '42775507169'}, fakeCtx({actions_list: fixture('list_workflow_jobs')}));
   assert.ok(validate(output), JSON.stringify(validate.errors));
-  assert.ok(validate({jobs: []}));
+  // (the handler's own answer with no job listed, not a literal)
+  const page = {result: {content: [{type: 'text', text: JSON.stringify({jobs: {total_count: 0, jobs: []}})}]}};
+  const none = await failedJobs({repo: 'mchen6/countinghouse', runId: '42775507169'}, fakeCtx({actions_list: page}));
+  assert.deepStrictEqual(none.output, {jobs: []});
+  assert.ok(validate(none.output), JSON.stringify(validate.errors));
 });
