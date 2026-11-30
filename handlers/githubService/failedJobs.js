@@ -1,8 +1,9 @@
 'use strict';
 // ch-access-github/githubService.failedJobs: {repo, runId, attempt?} -> {jobs, passed, attempt?}:
 // the jobs that failed or timed out, with every step's name and conclusion, and
-// the jobs that passed, by name, and the run attempt the jobs listed belong to
-// (lib/jobs.js collectJobs); at an attempt, that attempt's jobs alone.
+// the jobs that passed, by name, and the latest attempt the jobs listed show:
+// the highest run_attempt among them (lib/jobs.js collectJobs, which refuses a
+// listing it can't say it of); at an attempt, that attempt's jobs alone.
 const {collectJobs} = require('../../lib/jobs');
 const {parseRepo, isId, invalid} = require('../../lib/input');
 

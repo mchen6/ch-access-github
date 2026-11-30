@@ -175,7 +175,7 @@
             }
           },
           "attempt": {
-            "title": "the latest attempt the jobs listed show: the highest run_attempt among them (after a re-run of failed jobs, jobs not re-run keep the attempt before). Absent when no job gives one",
+            "title": "the latest attempt the jobs listed show: the highest run_attempt among them (after a re-run of failed jobs, jobs not re-run keep the attempt before). Absent when no job is listed, or when the list can't be said whole (a page ended it before its total_count, the pages disagreed, a job was listed twice); a job without a whole run_attempt refuses the answer",
             "type": "integer",
             "minimum": 1
           },
