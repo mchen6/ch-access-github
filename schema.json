@@ -107,6 +107,12 @@
             "title": "run id",
             "type": "string",
             "pattern": "^[1-9]\\d{0,15}$"
+          },
+          "attempt": {
+            "title": "the run attempt whose jobs to list (else the latest)",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
           }
         },
         "required": [
@@ -169,7 +175,7 @@
             }
           },
           "attempt": {
-            "title": "the latest attempt the jobs listed show: the highest run_attempt among them (after a re-run of failed jobs, jobs not re-run keep the attempt before). Absent when no job is listed. A list that can't be said whole (a page that ends it, or comes back short, before its total_count; pages that disagree; more jobs than total_count; a job listed twice), or a job without a whole run_attempt, refuses the answer",
+            "title": "the latest attempt the jobs listed show: the highest run_attempt among them (after a re-run of failed jobs, jobs not re-run keep the attempt before); with the input attempt, that attempt. Absent when no job is listed. A list that can't be said whole (a page that ends it, or comes back short, before its total_count; pages that disagree; more jobs than total_count; a job listed twice), or a job without a whole run_attempt, refuses the answer",
             "type": "integer",
             "minimum": 1
           },
