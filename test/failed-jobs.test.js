@@ -196,7 +196,7 @@ test('failedJobs says the jobs that passed, by name, as the listing gives them: 
   assert.deepStrictEqual(exo.output.passed, {count: 2, names: ['Cluster scenarios (macos-26)', 'Cluster scenarios (ubuntu-latest)']});
 });
 
-test('passed: only success counts; the first 50 named, all counted; a name whole, as a failed job\'s is (redaction comes before any cut, in the pack); the same name once; one with no name says nothing', async () => {
+test('passed: only success counts; the first 50 named, all counted; a name whole, as a failed job\'s is (redaction comes before any cut, in the pack); the same name once; one with no name is counted, not named', async () => {
   const many = Array.from({length: 60}, (x, i) => job(100 + i, `leg ${i}`, 'success'));
   const others = [job(1, 'skipped one', 'skipped'), job(2, 'cancelled one', 'cancelled'), job(3, 'neutral one', 'neutral'), job(4, 'failed one', 'failure')];
   const {output} = await failedJobs({repo: 'a/b', runId: '1'}, fakeCtx({actions_list: pageOf([...others, ...many])}));
@@ -204,7 +204,8 @@ test('passed: only success counts; the first 50 named, all counted; a name whole
   // (an entry that is no job refuses the whole listing: #18's rule, tested there)
   const long = await failedJobs({repo: 'a/b', runId: '1'}, fakeCtx({actions_list: pageOf([job(1, 'x'.repeat(300), 'success'), job(2, 'twice', 'success'), job(3, 'twice', 'success'),
     job(4, '', 'success'), job(5, 7, 'success')])}));
-  assert.deepStrictEqual(long.output.passed, {count: 2, names: ['x'.repeat(300), 'twice']});
+  // (five jobs passed; two have no name to show, and one name is two jobs)
+  assert.deepStrictEqual(long.output.passed, {count: 5, names: ['x'.repeat(300), 'twice']});
 });
 
 test('failedJobs\' output with passed matches its schema', async () => {
@@ -294,4 +295,11 @@ test('at an attempt, an "all" listing that cannot be said whole is refused, neve
   await assert.rejects(failedJobs({repo: 'a/b', runId: '1', attempt: 1}, fakeCtx({actions_list: doubled})), (e) => e.code === 'REMOTE_ANSWER_INVALID' && /listed twice/.test(e.message));
   const short = (args) => ({result: {content: [{type: 'text', text: JSON.stringify({jobs: {total_count: 5, jobs: args.page === 1 ? [job(1, 'A', 'failure', {run_attempt: 1})] : []}})}]}});
   await assert.rejects(failedJobs({repo: 'a/b', runId: '1', attempt: 1}, fakeCtx({actions_list: short})), (e) => e.code === 'REMOTE_ANSWER_INVALID' && /ended before/.test(e.message));
+});
+
+// From /code-review medium on passed: count is how many jobs passed, not how many names (two of one name -- same-named
+// jobs of two called workflows -- are two); names lists each name once. A name may be both a passed and a failed job's.
+test('passed counts the jobs that passed, a name listed once; a name may be both a passed and a failed job\'s', async () => {
+  const {output} = await failedJobs({repo: 'a/b', runId: '1'}, fakeCtx({actions_list: pageOf([job(1, 'test', 'success'), job(2, 'test', 'success'), job(3, 'test', 'failure'), job(4, 'lint', 'success')])}));
+  assert.deepStrictEqual([output.passed, output.jobs.map((j) => j.name)], [{count: 3, names: ['test', 'lint']}, ['test']]);
 });
