@@ -180,7 +180,7 @@
             "minimum": 1
           },
           "passed": {
-            "title": "the jobs that passed: how many in all (count), and each name once (names, the first 50, each whole); a name may also be a failed job's; a job skipped or cancelled is in neither",
+            "title": "the jobs that passed: how many in all (count), and each name once (names, the first 50, each whole); a name may also be a failed job's; a job skipped, cancelled or still running is in neither list",
             "type": "object",
             "properties": {
               "count": {
