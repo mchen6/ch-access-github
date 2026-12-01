@@ -1,6 +1,6 @@
 {
   "name": "@countinghouse/ch-access-github",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "countinghouse access module for GitHub: workflow runs, failed jobs, job logs and commits through GitHub's remote MCP server, read-only, with a personal access token that the runtime sends to GitHub and this module never sees.",
   "license": "Apache-2.0",
   "repository": {
@@ -44,7 +44,7 @@
     ]
   },
   "devDependencies": {
-    "countinghouse": "git+https://github.com/mchen6/countinghouse.git#c26b9fcbe484a0fb4f902ab6d45ec2062f20bf33"
+    "countinghouse": "git+https://github.com/mchen6/countinghouse.git#d731c6dbfecae21cf820fd412eaa0163727960e8"
   },
   "allowScripts": {
     "dtrace-provider": false,

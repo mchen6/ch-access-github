@@ -19,8 +19,8 @@ tools only (`X-MCP-Readonly: true`, which GitHub applies over any other
 setting). So the token is used with the read-only tools of those two
 toolsets. It also declares the three in its remote's `tools`, and
 countinghouse calls no other tool on that remote with the token (this
-version needs a countinghouse that reads `tools`; an older one refuses to
-load it). GitHub adds the tools `X-MCP-Tools` names to the toolsets rather
+version needs a countinghouse that reads `tools`, from commit d731c6db; an
+older one refuses to load it). GitHub adds the tools `X-MCP-Tools` names to the toolsets rather
 than filtering them, and its docs don't say that `X-MCP-Tools` alone keeps
 the server from loading its default toolsets, so the toolsets stay set. The
 headers are GitHub's, in

@@ -26,6 +26,7 @@ test('the GitHub remote declares exactly the tools this module calls, for the ru
   const [remote] = pkg.countinghouse.remotes;
   const named = [...new Set(Object.values(TOOLS).map((t) => t.tool))].sort();
   assert.ok(Array.isArray(remote.tools), 'tools declared');
+  assert.strictEqual(new Set(remote.tools).size, remote.tools.length, 'each tool once');
   assert.deepStrictEqual([...remote.tools].sort(), named);
   assert.deepStrictEqual([...remote.tools].sort(), remote.headers['X-MCP-Tools'].split(',').sort(), 'the same list as the header');
 });
