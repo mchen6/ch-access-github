@@ -185,28 +185,32 @@
             }
           },
           "cancelledJobs": {
-            "title": "the run's cancelled jobs: by a person, by a later push, or at a job's timeout-minutes, which GitHub says alike -- evidence, never a failure; each with when it started and ended (null when not said) and every step's conclusion",
+            "title": "the run's cancelled jobs, the first 20: by a person, by a later push, or at a job's timeout-minutes, which GitHub says alike -- evidence, never a failure; each with when it started and ended (UTC, null when not said) and every step's conclusion; one without a name or an id is left out",
             "type": "array",
             "items": {
               "type": "object",
               "properties": {
                 "jobId": {
-                  "type": "string"
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]*$"
                 },
                 "name": {
-                  "type": "string"
+                  "type": "string",
+                  "minLength": 1
                 },
                 "startedAt": {
                   "type": [
                     "string",
                     "null"
-                  ]
+                  ],
+                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$"
                 },
                 "completedAt": {
                   "type": [
                     "string",
                     "null"
-                  ]
+                  ],
+                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$"
                 },
                 "steps": {
                   "type": "array",
@@ -239,7 +243,13 @@
                 "steps"
               ],
               "additionalProperties": false
-            }
+            },
+            "maxItems": 20
+          },
+          "cancelledCount": {
+            "title": "how many of the run's jobs were cancelled, those cancelledJobs leaves out included",
+            "type": "integer",
+            "minimum": 0
           },
           "attempt": {
             "title": "the latest attempt the jobs listed show: the highest run_attempt among them (after a re-run of failed jobs, jobs not re-run keep the attempt before); with the input attempt, that attempt. Absent when no job is listed. A list that can't be said whole (a page that ends it, or comes back short, before its total_count; pages that disagree; more jobs than total_count; a job listed twice), or a job without a whole run_attempt, refuses the answer",
@@ -273,6 +283,7 @@
         "required": [
           "jobs",
           "cancelledJobs",
+          "cancelledCount",
           "passed"
         ],
         "additionalProperties": false
