@@ -19,3 +19,14 @@ test('the GitHub remote is read-only, within the narrowest toolsets, and names t
   assert.deepStrictEqual(remote.headers['X-MCP-Tools'].split(',').sort(), named, 'exactly the tools lib/remote.js names');
   assert.strictEqual(remote.headers['X-MCP-Toolsets'], 'actions,repos', 'the narrowest toolsets holding the three: never empty (the defaults)');
 });
+
+// The remote declares the tools it is used for, so the runtime calls no other on it with the credential: exactly the
+// tools lib/remote.js names, as X-MCP-Tools names them (the runtime enforces this list; GitHub's header is its own)
+test('the GitHub remote declares exactly the tools this module calls, for the runtime to hold it to', () => {
+  const [remote] = pkg.countinghouse.remotes;
+  const named = [...new Set(Object.values(TOOLS).map((t) => t.tool))].sort();
+  assert.ok(Array.isArray(remote.tools), 'tools declared');
+  assert.strictEqual(new Set(remote.tools).size, remote.tools.length, 'each tool once');
+  assert.deepStrictEqual([...remote.tools].sort(), named);
+  assert.deepStrictEqual([...remote.tools].sort(), remote.headers['X-MCP-Tools'].split(',').sort(), 'the same list as the header');
+});
