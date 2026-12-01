@@ -136,7 +136,7 @@ test('failedJobs says the latest attempt its jobs show, from every job listed; n
   assert.deepStrictEqual([re.output.jobs, re.output.attempt], [[], 2]);
   const none = await failedJobs({repo: 'mchen6/countinghouse', runId: '42775507169'}, fakeCtx({actions_list: page([])}));
   // (a listing read says what passed, none included)
-  assert.deepStrictEqual([Object.keys(none.output), none.output.passed], [['jobs', 'passed'], {count: 0, names: []}]);
+  assert.deepStrictEqual([Object.keys(none.output), none.output.passed], [['jobs', 'cancelledJobs', 'passed'], {count: 0, names: []}]);
   // (a re-run of failed jobs: the jobs not re-run keep the attempt before; the latest is the one shown)
   const mixed = await failedJobs({repo: 'mchen6/countinghouse', runId: '42775507169'}, fakeCtx({actions_list: page([all[0], {...all[1], run_attempt: 2}])}));
   assert.strictEqual(mixed.output.attempt, 2);
@@ -177,7 +177,7 @@ test('failedJobs\' output, with and without an attempt, matches its schema', asy
   const page = {result: {content: [{type: 'text', text: JSON.stringify({jobs: {total_count: 0, jobs: []}})}]}};
   const none = await failedJobs({repo: 'mchen6/countinghouse', runId: '42775507169'}, fakeCtx({actions_list: page}));
   // (a listing read whole says what passed, none included)
-  assert.deepStrictEqual(none.output, {jobs: [], passed: {count: 0, names: []}});
+  assert.deepStrictEqual(none.output, {jobs: [], cancelledJobs: [], passed: {count: 0, names: []}});
   assert.ok(validate(none.output), JSON.stringify(validate.errors));
 });
 
@@ -227,7 +227,7 @@ test('failedJobs\' output with passed matches its schema', async () => {
 test('failedJobs at an attempt: asks filter "all", keeps that attempt\'s jobs only; mkdocs-material\'s attempt 1 shows the job passed', async () => {
   const ctx = fakeCtx({actions_list: pageOf([job(1, 'Build documentation', 'success', {run_attempt: 1}), job(2, 'Build documentation', 'success', {run_attempt: 2})])});
   const {output} = await failedJobs({repo: 'squidfunk/mkdocs-material', runId: '39057409638', attempt: 1}, ctx);
-  assert.deepStrictEqual(output, {jobs: [], passed: {count: 1, names: ['Build documentation']}, attempt: 1});
+  assert.deepStrictEqual(output, {jobs: [], cancelledJobs: [], passed: {count: 1, names: ['Build documentation']}, attempt: 1});
   assert.deepStrictEqual(ctx.calls[0].args, {method: 'list_workflow_jobs', owner: 'squidfunk', repo: 'mkdocs-material', resource_id: '39057409638',
     workflow_jobs_filter: {filter: 'all'}, perPage: 100, page: 1});
   // (the twin: that attempt failed the job)
@@ -365,4 +365,41 @@ test('at an attempt, more jobs than the pages hold says every attempt\'s jobs co
   const big = (args) => ({result: {content: [{type: 'text', text: JSON.stringify({jobs: {total_count: 1001, jobs: [job(args.page, 'A', 'failure', {run_attempt: 1})]}})}]}});
   await assert.rejects(failedJobs({repo: 'a/b', runId: '1', attempt: 1}, fakeCtx({actions_list: big})),
     (e) => e.code === 'JOBS_INCOMPLETE' && /run 1's attempts together have more jobs than 10 pages of 100 hold/.test(e.message));
+});
+
+// A run cancelled -- by a person, by a later push (cancel-in-progress), or at a job's timeout-minutes, which GitHub
+// says the same way -- has jobs that are cancelled, not failed: listed apart (cancelledJobs), with when each started
+// and ended and every step's conclusion, from the same listing, so a pack can give the evidence. `jobs` is unchanged.
+// The recorded run: ch-local 46714454094, attempt 1, its upgrade-chain (windows-latest, 24) job cancelled at 60 min.
+test('failedJobs lists a cancelled run\'s cancelled jobs apart, with their times and steps; jobs and passed as before', async () => {
+  const ctx = fakeCtx({actions_list: fixture('list_workflow_jobs-cancelled')});
+  const {output} = await failedJobs({repo: 'mchen6/ch-local', runId: '46714454094'}, ctx);
+  assert.deepStrictEqual(output.jobs, []);
+  assert.strictEqual(output.passed.count, 10);
+  assert.strictEqual(output.cancelledJobs.length, 1);
+  const c = output.cancelledJobs[0];
+  assert.deepStrictEqual(Object.keys(c), ['jobId', 'name', 'startedAt', 'completedAt', 'steps']);
+  assert.deepStrictEqual([c.jobId, c.name, c.startedAt, c.completedAt], ['142882581785', 'upgrade-chain (windows-latest, 24)', '2026-12-01T18:25:00Z', '2026-12-01T19:25:13Z']);
+  assert.deepStrictEqual(c.steps.filter((st) => st.conclusion === 'cancelled').map((st) => st.name), ['Upgrade chain test (offline)']);
+  for (const st of c.steps) assert.deepStrictEqual(Object.keys(st), ['name', 'conclusion']);
+  // (one call, as before)
+  assert.strictEqual(ctx.calls.length, 1);
+  const Ajv2020 = require('ajv/dist/2020');
+  const validate = new Ajv2020({allowUnionTypes: true}).compile(require('../schema.json').githubService.failedJobs.output);
+  assert.ok(validate(output), JSON.stringify(validate.errors));
+  // (a run with no cancelled job lists none)
+  const failedRun = await failedJobs({repo: 'mchen6/countinghouse', runId: '42775507169'}, fakeCtx({actions_list: fixture('list_workflow_jobs')}));
+  assert.deepStrictEqual(failedRun.output.cancelledJobs, []);
+});
+
+test('a cancelled job without a name or an id is refused, as a failed one is; a time that is no ISO date is null', async () => {
+  const where = {repo: 'mchen6/ch-local', runId: '46714454094'};
+  for (const [what, extra] of [['no name', {name: ''}], ['no id', {id: undefined}]]) {
+    const one = job(7, 'deploy', 'cancelled', {started_at: '2026-12-01T18:25:00Z', completed_at: '2026-12-01T19:25:13Z', ...extra});
+    await assert.rejects(failedJobs(where, fakeCtx({actions_list: pageOf([one])})), (err) => err.code === 'REMOTE_ANSWER_INVALID' && /cancelled job/.test(err.message), what);
+  }
+  for (const bad of [null, 17, 'yesterday', '2026-12-01']) {
+    const {output} = await failedJobs(where, fakeCtx({actions_list: pageOf([job(7, 'deploy', 'cancelled', {started_at: bad, completed_at: bad})])}));
+    assert.deepStrictEqual([output.cancelledJobs[0].startedAt, output.cancelledJobs[0].completedAt], [null, null], String(bad));
+  }
 });

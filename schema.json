@@ -184,6 +184,63 @@
               "additionalProperties": false
             }
           },
+          "cancelledJobs": {
+            "title": "the run's cancelled jobs: by a person, by a later push, or at a job's timeout-minutes, which GitHub says alike -- evidence, never a failure; each with when it started and ended (null when not said) and every step's conclusion",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "jobId": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "startedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "completedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "steps": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "conclusion": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "conclusion"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "jobId",
+                "name",
+                "startedAt",
+                "completedAt",
+                "steps"
+              ],
+              "additionalProperties": false
+            }
+          },
           "attempt": {
             "title": "the latest attempt the jobs listed show: the highest run_attempt among them (after a re-run of failed jobs, jobs not re-run keep the attempt before); with the input attempt, that attempt. Absent when no job is listed. A list that can't be said whole (a page that ends it, or comes back short, before its total_count; pages that disagree; more jobs than total_count; a job listed twice), or a job without a whole run_attempt, refuses the answer",
             "type": "integer",
@@ -215,6 +272,7 @@
         },
         "required": [
           "jobs",
+          "cancelledJobs",
           "passed"
         ],
         "additionalProperties": false

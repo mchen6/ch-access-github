@@ -17,6 +17,7 @@ the `tools/list` entries of the five tools this module may call.
 | `get_job_logs-<jobId>.json` | `get_job_logs`, `return_content: true`, `tail_lines: 200000` | the three failed jobs' logs. `original_length` (1539, 1535, 1533) equals the lines returned, and the content does not end with a newline |
 | `list_commits.json` | `list_commits`, `sha` = the failed run's head, `perPage: 1` | a commit with `author.login` |
 | `get_commit.json` | `get_commit`, `detail: none` | the same commit. Neither tool returns `parents`, and `list_commits`' `fields` cannot ask for them |
+| `list_workflow_jobs-cancelled.json` | `list_workflow_jobs` for ch-local run 46714454094, attempt 1, recorded 2026-12-01 from GitHub's REST listing of that attempt (`attempts/1/jobs`), kept in the server's shape: the job and step fields `list_workflow_jobs` returns | a run cancelled at a job's `timeout-minutes` (60): 11 jobs, 10 passed, `upgrade-chain (windows-latest, 24)` cancelled after 60 min in step "Upgrade chain test (offline)" |
 | `list_workflow_jobs-expired.json` | `list_workflow_jobs` for run 31256649524 (2026-08-08) | a failed run from before the 90-day log retention |
 | `get_job_logs-expired.json` | `get_job_logs` for job 93100912193 | expired log: `isError: true`, text `... unexpected status code: 410 Gone` |
 | `get_job_logs-expired-run.json` | `get_job_logs` with `run_id` and `failed_only: true` | the same 410, as a per-job `error` inside a result that is not `isError` |
