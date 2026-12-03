@@ -328,6 +328,10 @@
             "title": "the log is past retention or gone (410/404)",
             "type": "boolean"
           },
+          "expiredStatus": {
+            "title": "which status GitHub gave for an expired log (410 or 404); null when the log is not expired",
+            "enum": [410, 404, null]
+          },
           "truncated": {
             "title": "the server returned fewer lines than the log has",
             "type": "boolean"
@@ -338,8 +342,12 @@
           "lines",
           "bytes",
           "expired",
+          "expiredStatus",
           "truncated"
         ],
+        "if": {"properties": {"expired": {"const": true}}},
+        "then": {"properties": {"expiredStatus": {"enum": [410, 404]}}},
+        "else": {"properties": {"expiredStatus": {"const": null}}},
         "additionalProperties": false
       }
     },
