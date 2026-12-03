@@ -2,8 +2,9 @@
 // A refusal GitHub gives for a rate limit carries details.rateLimited: true,
 // beside the server's text, so a caller can stop calling (GitHub warns that
 // calling on while rate limited may ban the integration) without reading
-// words. Set only when the limit is certain: a 429, or a 403 whose text names
-// a rate limit; a bare 403 may be a permission, and carries no flag.
+// words. Set for a 429, or any error whose text names a rate limit, whatever
+// its status (stopping is the safe side); a bare 403 may be a permission, and
+// carries no flag.
 const test = require('node:test');
 const assert = require('node:assert');
 const {fakeCtx} = require('./fake-ctx');

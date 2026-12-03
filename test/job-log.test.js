@@ -40,7 +40,8 @@ test('any other error is a log unavailable, not an expiry', async () => {
   const ctx = fakeCtx({get_job_logs: other});
   await assert.rejects(jobLog({repo: 'mchen6/countinghouse', jobId: '7'}, ctx), (err) => err.code === 'LOG_UNAVAILABLE'
     && /502 Bad Gateway/.test(err.details.serverText)
-    && !/502/.test(err.message)); // the server's words ride in the details, not the message
+    // the server's words ride in the details, not the message: the message says the status's class
+    && !/Bad Gateway/.test(err.message) && /: a failure on GitHub's side \(502\); trying again may help$/.test(err.message));
 });
 
 // The recorded log, as if the server had cut it: original_length says 1539, fewer lines came.

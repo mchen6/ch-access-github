@@ -10,7 +10,7 @@
 // GitHub's commit listing gives a field subset only at the top level, so
 // `commit` is fetched for its date: each entry is cut to its sha and date
 // the moment it is read, and nothing else of it is kept.
-const {request, causeOf, refusalDetails} = require('../../lib/remote');
+const {request, refusal} = require('../../lib/remote');
 const {parseRepo, isSha, invalid} = require('../../lib/input');
 
 const MAX = 5;
@@ -43,7 +43,10 @@ module.exports = async (input, ctx) => {
   if (!(since < until) || until - since > YEAR_MS) throw invalid(ctx, 'since must be before until, and at most a year before it');
   // (one more than the five, to say whether there are more)
   const {error, body} = await request(ctx, 'fileCommits', {...where, path: input.path, since: input.since, until: input.until, perPage: MAX + 1, fields: ['sha', 'commit']});
-  if (error != null) throw ctx.error('REMOTE_FAILED', `GitHub's server could not list the commits of ${input.path} in ${input.repo}${causeOf(error, 'Contents')}`, refusalDetails(error));
+  if (error != null) {
+    const {cause, details} = refusal('fileCommits', error, 'Contents');
+    throw ctx.error('REMOTE_FAILED', `GitHub's server could not list the commits of ${input.path} in ${input.repo}${cause}`, details);
+  }
   if (!Array.isArray(body)) throw ctx.error('REMOTE_ANSWER_INVALID', `GitHub's server answered the commits of ${input.path} with something that is not a list of commits`);
   const commits = [];
   for (const c of body.slice(0, MAX + 1)) {
