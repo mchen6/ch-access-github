@@ -149,6 +149,7 @@ test('a 410 or 404 that is no status, and any other status, are not an expiry', 
     'failed to get job logs: https://github.invalid/repos/o/r/actions/jobs/410: EOF',
     'failed to get job logs: https://h.invalid:404/o/r/7: EOF',
     'failed to get job logs for job 7: 410 gone',
+    'step failed at line 3:\n404 Not Found in cache',
     'failed to get job logs: GET https://github.invalid/repos/o/r/actions/jobs/7/logs: 403 Forbidden []',
     'failed to get job logs for job 7: unexpected status code: 502 Bad Gateway',
     // (the last status is the one: a 404 before a 502 is no expiry)

@@ -74,6 +74,8 @@ const CLASSES = [
   // (with no URL before it, "job 7: 410" may be an id or a count as well as a
   // status: none is read, and the cost is only a retry hint)
   {text: 'failed to get job logs for job 7: 410 gone', cause: () => 'the error carried no status; trying again may help', status: null, transient: true},
+  // (a status is on the line of the colon before it: one on the next line is none)
+  {text: 'step failed at line 3:\n404 Not Found in cache', cause: () => 'the error carried no status; trying again may help', status: null, transient: true},
   // a status below 400 in an error text is unexpected: taken as none (logged as found)
   {text: at('302 Found'), cause: () => 'the error carried no status; trying again may help', status: null, found: 302, transient: true},
   {text: 'failed: unexpected status code: 200', cause: () => 'the error carried no status; trying again may help', status: null, found: 200, transient: true}
