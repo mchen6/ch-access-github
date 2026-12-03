@@ -53,6 +53,13 @@ const CLASSES = [
   // the client form's status at the end of the text, or before a line break
   {text: 'failed: GET https://github.invalid/repos/o/r/x: 404', cause: () => 'not found, or the token cannot see it (404); trying again won\'t help unless the name or the token\'s access changes', status: 404, not: ['runCommits', 'jobLog']},
   {text: 'failed: GET https://github.invalid/repos/o/r/x: 502\na note', cause: () => 'a failure on GitHub\'s side (502); trying again may help', status: 502, transient: true},
+  // "<url>: <status>" with no method before it: a lowercase reason, none at
+  // the end, or " []" -- anchored by the URL, one token, before it (a port
+  // in the URL is not a status)
+  {text: 'failed: https://github.invalid/repos/o/r/x: 410 gone', cause: () => 'the request was refused (410); trying it again the same way won\'t help', status: 410, not: ['jobLog']},
+  {text: 'failed: https://github.invalid/repos/o/r/x: 404', cause: () => 'not found, or the token cannot see it (404); trying again won\'t help unless the name or the token\'s access changes', status: 404, not: ['runCommits', 'jobLog']},
+  {text: 'failed: https://github.invalid/repos/o/r/x: 503 service unavailable []', cause: () => 'a failure on GitHub\'s side (503); trying again may help', status: 503, transient: true},
+  {text: 'failed: https://h.invalid:8443/x/7: 410 gone', cause: () => 'the request was refused (410); trying it again the same way won\'t help', status: 410, not: ['jobLog']},
   // a 401 or a 404 keeps its class though its text names a rate limit
   {text: at('401 Bad credentials; see the rate limit headers'), cause: () => 'the token was refused (401: missing, expired or revoked); trying again won\'t help until the token is replaced', status: 401},
   {text: at('400 Bad Request'), cause: () => 'the request was refused (400); trying it again the same way won\'t help', status: 400},
@@ -61,6 +68,12 @@ const CLASSES = [
   {text: 'failed: GET https://github.invalid/repos/o/r/actions/runs/47133734756/jobs: EOF', cause: () => 'the error carried no status; trying again may help', status: null, transient: true},
   {text: 'failed to read the log at line 502 of job 47133734756', cause: () => 'the error carried no status; trying again may help', status: null, transient: true},
   {text: 'failed: GET https://github.invalid/repos/o/r/contents/404/a.js: EOF', cause: () => 'the error carried no status; trying again may help', status: null, transient: true},
+  {text: 'failed: https://github.invalid/repos/o/r/actions/jobs/410: EOF', cause: () => 'the error carried no status; trying again may help', status: null, transient: true},
+  {text: 'failed: https://github.invalid/repos/o/r/x/7: 4101', cause: () => 'the error carried no status; trying again may help', status: null, transient: true},
+  {text: 'failed: https://h.invalid:502/x/7: EOF', cause: () => 'the error carried no status; trying again may help', status: null, transient: true},
+  // (with no URL before it, "job 7: 410" may be an id or a count as well as a
+  // status: none is read, and the cost is only a retry hint)
+  {text: 'failed to get job logs for job 7: 410 gone', cause: () => 'the error carried no status; trying again may help', status: null, transient: true},
   // a status below 400 in an error text is unexpected: taken as none (logged as found)
   {text: at('302 Found'), cause: () => 'the error carried no status; trying again may help', status: null, found: 302, transient: true},
   {text: 'failed: unexpected status code: 200', cause: () => 'the error carried no status; trying again may help', status: null, found: 200, transient: true}

@@ -99,8 +99,9 @@ test('a status with no reason phrase still names its cause', async () => {
 // The shipped rule: a log past retention or gone (410/404) is expired, in any
 // form GitHub's status reaches the module in -- the log download's ("unexpected
 // status code: 410"), GitHub's client's ("GET <url>: 410 <message> []", the
-// step before it), "<url>: 404 Not Found" -- read as every refusal's status
-// is (lib/remote.js statusOf); expiredStatus says which.
+// step before it), "<url>: 404 Not Found", "<url>: 410 gone", "<url>: 404" --
+// read as every refusal's status is (lib/remote.js statusOf); expiredStatus
+// says which.
 const Ajv2020 = require('ajv/dist/2020');
 const validOutput = new Ajv2020({strict: false, allErrors: true}).compile(require('../schema.json').githubService.jobLog.output);
 const refusedWith = (text) => ({result: {isError: true, content: [{type: 'text', text}]}});
@@ -118,6 +119,9 @@ test('a 410 or a 404 is an expiry in every form its status is read in, and says 
     ['failed to get job logs: GET https://github.invalid/repos/o/r/actions/jobs/7/logs: 404 not found []', 404],
     ['failed to get job logs: GET https://github.invalid/repos/o/r/actions/jobs/7/logs: 404', 404],
     ['failed to get job logs: https://github.invalid/o/r/7: 404 Not Found', 404],
+    ['failed to get job logs: https://github.invalid/o/r/7: 410 gone', 410],
+    ['failed to get job logs: https://github.invalid/o/r/7: 404', 404],
+    ['failed to get job logs: https://h.invalid:8443/o/r/7: 410 gone', 410],
     ['failed to get job logs for job 7: unexpected status code: 410', 410]
   ];
   for (const [text, status] of cases) {
@@ -142,6 +146,9 @@ test('a 410 or 404 that is no status, and any other status, are not an expiry', 
   const cases = [
     'failed to get job logs: GET https://github.invalid/repos/o/r/contents/404/a.js: EOF',
     'failed to read the log at line 410 of job 7',
+    'failed to get job logs: https://github.invalid/repos/o/r/actions/jobs/410: EOF',
+    'failed to get job logs: https://h.invalid:404/o/r/7: EOF',
+    'failed to get job logs for job 7: 410 gone',
     'failed to get job logs: GET https://github.invalid/repos/o/r/actions/jobs/7/logs: 403 Forbidden []',
     'failed to get job logs for job 7: unexpected status code: 502 Bad Gateway',
     // (the last status is the one: a 404 before a 502 is no expiry)
