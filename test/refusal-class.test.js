@@ -27,12 +27,12 @@ const ACTIONS = [
 ];
 const at = (status) => `failed: GET https://github.invalid/repos/o/r/x: ${status} []`;
 // every class: GitHub's text, the cause said, and the details beside serverText
-// (a 404 is not a refusal for runCommits: COMMIT_NOT_FOUND; for jobLog only
-// "status code: 404" is an expiry, so "…: 404 Not Found" is one)
+// (a 404 is not a refusal for runCommits: COMMIT_NOT_FOUND, nor for jobLog:
+// an expiry, in every form)
 const CLASSES = [
   {text: at('401 Unauthorized'), cause: () => 'the token was refused (401: missing, expired or revoked); trying again won\'t help until the token is replaced', status: 401},
   {text: at('403 Forbidden'), cause: (p) => `access denied (403): the token may not read ${p} there, or a rate limit was hit; if it was a rate limit, wait before trying again`, status: 403},
-  {text: at('404 Not Found'), cause: () => 'not found, or the token cannot see it (404); trying again won\'t help unless the name or the token\'s access changes', status: 404, not: ['runCommits']},
+  {text: at('404 Not Found'), cause: () => 'not found, or the token cannot see it (404); trying again won\'t help unless the name or the token\'s access changes', status: 404, not: ['runCommits', 'jobLog']},
   {text: at('429 Too Many Requests'), cause: () => 'a rate limit was hit (429); wait before trying again', status: 429, rateLimited: true},
   {text: at('403 API rate limit exceeded for user ID 1.'), cause: () => 'a rate limit was hit (403); wait before trying again', status: 403, rateLimited: true},
   {text: at('502 Bad Gateway'), cause: () => 'a failure on GitHub\'s side (502); trying again may help', status: 502, transient: true},
@@ -51,7 +51,7 @@ const CLASSES = [
   {text: 'failed: GET https://github.invalid/repos/o/r/x: 403 must have admin rights to Repository. []', cause: (p) => `access denied (403): the token may not read ${p} there, or a rate limit was hit; if it was a rate limit, wait before trying again`, status: 403},
   {text: 'failed: GET https://github.invalid/repos/o/r/x: 502  []', cause: () => 'a failure on GitHub\'s side (502); trying again may help', status: 502, transient: true},
   // the client form's status at the end of the text, or before a line break
-  {text: 'failed: GET https://github.invalid/repos/o/r/x: 404', cause: () => 'not found, or the token cannot see it (404); trying again won\'t help unless the name or the token\'s access changes', status: 404, not: ['runCommits']},
+  {text: 'failed: GET https://github.invalid/repos/o/r/x: 404', cause: () => 'not found, or the token cannot see it (404); trying again won\'t help unless the name or the token\'s access changes', status: 404, not: ['runCommits', 'jobLog']},
   {text: 'failed: GET https://github.invalid/repos/o/r/x: 502\na note', cause: () => 'a failure on GitHub\'s side (502); trying again may help', status: 502, transient: true},
   // a 401 or a 404 keeps its class though its text names a rate limit
   {text: at('401 Bad credentials; see the rate limit headers'), cause: () => 'the token was refused (401: missing, expired or revoked); trying again won\'t help until the token is replaced', status: 401},

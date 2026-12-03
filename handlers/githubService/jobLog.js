@@ -1,6 +1,8 @@
 'use strict';
 // ch-access-github/githubService.jobLog: {repo, jobId} -> {text, lines, bytes,
-// expired, truncated}. A log past retention or gone is expired, not an error.
+// expired, expiredStatus, truncated}. A log past retention or gone is expired,
+// not an error; expiredStatus says which status GitHub gave (410 or 404), null
+// when the log is not expired.
 const {request, expiryOf, refusal} = require('../../lib/remote');
 const {parseRepo, isId, invalid} = require('../../lib/input');
 
@@ -15,7 +17,8 @@ module.exports = async (input, ctx) => {
   if (!isId(input.jobId)) throw invalid(ctx, 'jobId must be a job id, as digits');
   const {error, body} = await request(ctx, 'jobLog', {...where, job_id: Number(input.jobId), return_content: true, tail_lines: TAIL_LINES});
   if (error != null) {
-    if (expiryOf(error)) return {output: {text: '', lines: 0, bytes: 0, expired: true, truncated: false}};
+    const gone = expiryOf(error);
+    if (gone != null) return {output: {text: '', lines: 0, bytes: 0, expired: true, expiredStatus: gone, truncated: false}};
     const {cause, details} = refusal('jobLog', error);
     throw ctx.error('LOG_UNAVAILABLE', `the log of job ${input.jobId} is unavailable${cause}`, details);
   }
@@ -24,5 +27,5 @@ module.exports = async (input, ctx) => {
   const lines = lineCount(text);
   // Without original_length, a log that fills the requested tail may be cut.
   const truncated = Number.isInteger(body.original_length) ? body.original_length > lines : lines >= TAIL_LINES;
-  return {output: {text, lines, bytes: Buffer.byteLength(text, 'utf8'), expired: false, truncated}};
+  return {output: {text, lines, bytes: Buffer.byteLength(text, 'utf8'), expired: false, expiredStatus: null, truncated}};
 };

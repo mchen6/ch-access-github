@@ -34,7 +34,7 @@
           },
           {
             "name": "jobLog",
-            "description": "A job's whole log as text with its line and byte counts. A log past GitHub's retention or gone (410/404) answers expired: true with no text, not an error; truncated says the server returned fewer lines than the log has. Any other failure is the error LOG_UNAVAILABLE.",
+            "description": "A job's whole log as text with its line and byte counts. A log past GitHub's retention or gone (410/404) answers expired: true with no text, not an error; expiredStatus says which status GitHub gave (410 or 404), and is null when the log is not expired; a 404 can also mean the repository is mistyped or the token cannot see it; truncated says the server returned fewer lines than the log has. Any other failure is the error LOG_UNAVAILABLE.",
             "input": {
               "schema": "/githubService/jobLog/input"
             },
