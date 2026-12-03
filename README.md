@@ -52,7 +52,17 @@ module reads. Prefer the fine-grained token.
 | `runCommits` | `{repo, commit}` | `{commit, authorLogin}`: a GitHub login, never a name or an email |
 | `fileCommits` | `{repo, path, since, until}` | `{commits: [{sha, date}], more}`: the commits on the default branch that changed a path (a file, or anything under a directory) between two dates, newest first by commit date, at most five, and whether there are more; a sha and the commit date only, never a message, a name or an email (the listing gives a field subset only at the top level, so each entry is cut to these as it is read). `until` is required, so it is never the newest commits, and a commit dated outside the window refuses the answer |
 
-A refusal from GitHub is `REMOTE_FAILED` (`LOG_UNAVAILABLE` for a log), its message naming the cause the status gives: 401, the token refused; 403, access denied (the permission the action needs: Actions, or Contents for `runCommits` and `fileCommits`) or a rate limit; 429, a rate limit; and for `listRuns`, `failedJobs` and `fileCommits`, 404, not found or the token cannot see it. A 404 is `COMMIT_NOT_FOUND` for `runCommits` (the commit is not there, or the token cannot see the repository) and `expired: true` for `jobLog`. The server's own text is in `details.serverText`. A refusal that is certainly a rate limit (a 429, or a 403 whose text names one) also carries `details.rateLimited: true`: a caller should stop calling for now, as GitHub asks, since the answer it receives gives no time to wait for.
+A refusal from GitHub is `REMOTE_FAILED` (`LOG_UNAVAILABLE` for a log). Its message names the class of the status and whether trying again may help:
+- 401: the token was refused;
+- 403: access denied (the action needs Actions, or Contents for `runCommits` and `fileCommits`), or a rate limit;
+- 429, or any other error whose text names a rate limit, except a 401 or 404, which keep their own class: a rate limit;
+- 404: not found, or the token cannot see it;
+- a 5xx other than 501 and 505: a failure on GitHub's side;
+- 408 or 425: the request was turned away this time;
+- any other status: the request was refused;
+- an error with no status, or one below 400: said as such.
+
+A 404 is `COMMIT_NOT_FOUND` for `runCommits` (the commit is not there, or the token cannot see the repository), and `expired: true` for `jobLog`. GitHub's own text is in `details.serverText`, and its status in `details.status` (`null` when there is none, or it is below 400). A rate limit (a 429, or an error whose text names one) also carries `details.rateLimited: true`: stop calling for a while, since GitHub's answer gives no time to wait. A failure on GitHub's side, a 408 or 425, or an error with no status, carries `details.transient: true`: trying again may help. Each refusal writes one line to the operator's log, with the action, the status, the class and the size of GitHub's text, never the text itself.
 
 Every output object refuses fields it does not name. `lib/remote.js` is the
 one place a tool is named, so a rename on GitHub's side is one table entry.

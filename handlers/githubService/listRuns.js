@@ -1,7 +1,7 @@
 'use strict';
 // ch-access-github/githubService.listRuns: {repo, branch?, limit} -> {runs}.
 // Up to 300 runs, in pages of 100: at most three calls (PAGE_RUNS, MAX_LIMIT).
-const {request, causeOf, refusalDetails} = require('../../lib/remote');
+const {request, refusal} = require('../../lib/remote');
 const {parseRepo, isId, invalid} = require('../../lib/input');
 
 const text = (v) => typeof v === 'string' && v !== '';
@@ -34,7 +34,10 @@ module.exports = async (input, ctx) => {
   const seen = new Set();
   for (let page = 1; listed.length < limit && page <= Math.ceil(limit / PAGE_RUNS); page++) {
     const {error, body} = await request(ctx, 'listRuns', {...where, perPage, ...(page > 1 ? {page} : {}), ...(branch !== undefined ? {workflow_runs_filter: {branch}} : {})});
-    if (error != null) throw ctx.error('REMOTE_FAILED', `GitHub's server could not list the runs of ${input.repo}${causeOf(error)}`, refusalDetails(error));
+    if (error != null) {
+      const {cause, details} = refusal('listRuns', error);
+      throw ctx.error('REMOTE_FAILED', `GitHub's server could not list the runs of ${input.repo}${cause}`, details);
+    }
     if (body == null || !Array.isArray(body.workflow_runs)) throw ctx.error('REMOTE_ANSWER_INVALID', `GitHub's server answered the runs of ${input.repo} without a runs list`);
     // (a run an EARLIER page listed is skipped; within one page, the page
     // is taken as GitHub sent it, as a single listing always was. A run with
