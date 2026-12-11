@@ -2,7 +2,7 @@
 // ch-access-github/githubService.runCommits: {repo, commit} -> {commit,
 // authorLogin}: the GitHub login of the commit's author, never a name or email.
 const {request, statusOf, refusal} = require('../../lib/remote');
-const {parseRepo, isSha, invalid} = require('../../lib/input');
+const {parseRepo, isSha, authorLoginOf, invalid} = require('../../lib/input');
 
 module.exports = async (input, ctx) => {
   const where = parseRepo(input != null ? input.repo : null);
@@ -24,6 +24,7 @@ module.exports = async (input, ctx) => {
   if (!Array.isArray(body)) throw ctx.error('REMOTE_ANSWER_INVALID', `GitHub's server answered commit ${input.commit} with something that is not a list of commits`);
   const first = body[0];
   if (first == null || first.sha !== input.commit) throw ctx.error('COMMIT_NOT_FOUND', `commit ${input.commit} is not in ${input.repo}`);
-  const login = first.author != null && typeof first.author.login === 'string' ? first.author.login : null;
+  const login = authorLoginOf(first.author);
+  if (login === undefined) throw ctx.error('REMOTE_ANSWER_INVALID', `GitHub's server answered commit ${input.commit} with an author login that can't be read`);
   return {output: {commit: first.sha, authorLogin: login}};
 };
