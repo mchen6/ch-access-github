@@ -76,3 +76,21 @@ test('a commit\'s 404 without its reason phrase is still COMMIT_NOT_FOUND', asyn
   const err = (text) => ({result: {isError: true, content: [{type: 'text', text}]}});
   await assert.rejects(runCommits({repo: 'o/r', commit: SHA}, fakeCtx({list_commits: err('failed to list commits: unexpected status code: 404')})), (e) => e.code === 'COMMIT_NOT_FOUND');
 });
+
+test('runCommits refuses an author login that is not a GitHub login\'s shape; no account is still null', async () => {
+  const [c] = body('list_commits');
+  const one = (author) => {
+    const entry = {...c};
+    if (author === undefined) delete entry.author; else entry.author = author;
+    return fakeCtx({list_commits: {result: {content: [{type: 'text', text: JSON.stringify([entry])}]}}});
+  };
+  for (const author of [{}, {login: ''}, {login: null}, {login: 42}, {login: 'a b'}, {login: 'a\nb'}, {login: 'x'.repeat(40)}, {login: '-lead'}, {login: 'a[bot'}, 'login',
+    {login: 'mona_ab'}, {login: 'mona_toolong99'}, {login: `${'x'.repeat(35)}_octo`}, {login: 'mona_octo_two'}, {login: '_octo'}]) {
+    await assert.rejects(runCommits({repo: 'mchen6/countinghouse', commit: SHA}, one(author)),
+      (err) => err.code === 'REMOTE_ANSWER_INVALID' && /author login/.test(err.message), JSON.stringify(author));
+  }
+  assert.deepStrictEqual((await runCommits({repo: 'mchen6/countinghouse', commit: SHA}, one(undefined))).output, {commit: SHA, authorLogin: null});
+  for (const login of ['example-app[bot]', 'mona-cat_octo', 'octo_admin', `${'x'.repeat(34)}_octo`, 'x'.repeat(39), 'old--name-']) {
+    assert.deepStrictEqual((await runCommits({repo: 'mchen6/countinghouse', commit: SHA}, one({...c.author, login}))).output, {commit: SHA, authorLogin: login});
+  }
+});
